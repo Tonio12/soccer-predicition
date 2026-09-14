@@ -1,0 +1,30 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: soccer
+      POSTGRES_PASSWORD: soccer
+      POSTGRES_DB: soccer_predictions
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U soccer -d soccer_predictions"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - soccer_pg:/var/lib/postgresql/data
+
+  api:
+    build: ./backend
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://soccer:soccer@db:5432/soccer_predictions
+      CORS_ORIGINS: http://localhost:8081,http://127.0.0.1:8081,http://localhost:8082,http://localhost:19006
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  soccer_pg:

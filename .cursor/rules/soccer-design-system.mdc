@@ -1,0 +1,17 @@
+---
+description: Soccer Predictions UI must follow SOCCER_DESIGN_SYSTEM.md
+alwaysApply: true
+---
+
+# Soccer design system
+
+Read `SOCCER_DESIGN_SYSTEM.md` before creating or changing UI. It is the source of truth for tokens, components, and screens.
+
+- Define tokens in `src/theme/tokens.ts`. Import them. Do not scatter hex, spacing, or type sizes in screens.
+- Reuse semantic components. Do not duplicate match-card markup.
+- Do not add a third-party UI kit.
+- The selected light editorial theme is active. Follow the version 2 selected implementation section.
+- Working label: “Soccer Predictions”. Nav: Home, Picks, Campaigns, Account. Saved is accessible from Account.
+- Implement market-specific predictions and multi-match combinations using existing APIs. Plans are preview settings until real subscriptions are integrated. Keep demo data labeled.
+- Never present a prediction as guaranteed. Copy form: “Home win · 52% model probability”.
+- Explicit user instructions take precedence over this file.

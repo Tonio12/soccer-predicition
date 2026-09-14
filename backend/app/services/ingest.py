@@ -1,0 +1,265 @@
+from datetime import datetime, timedelta, timezone
+import time
+
+import httpx
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.models import Competition, Match, Team
+from app.services.poisson import refresh_predictions
+
+STATUS_MAP = {
+    "SCHEDULED": "scheduled",
+    "TIMED": "scheduled",
+    "IN_PLAY": "live",
+    "PAUSED": "live",
+    "FINISHED": "finished",
+    "POSTPONED": "postponed",
+    "CANCELLED": "cancelled",
+    "SUSPENDED": "postponed",
+}
+
+COMPETITIONS = {
+    "PL": ("epl", "Premier League"),
+    "PD": ("laliga", "La Liga"),
+    "BL1": ("bundesliga", "Bundesliga"),
+    "SA": ("seriea", "Serie A"),
+    "FL1": ("ligue1", "Ligue 1"),
+    "CL": ("ucl", "UEFA Champions League"),
+    "ELC": ("championship", "Championship"),
+    "DED": ("eredivisie", "Eredivisie"),
+    "PPL": ("primeira", "Primeira Liga"),
+    "BSA": ("brasileirao", "Brasileirão"),
+    "CLI": ("libertadores", "Copa Libertadores"),
+}
+
+COMPETITION_CODES = ",".join(COMPETITIONS.keys())
+
+
+def _upsert_team(db: Session, cache: dict[str, Team], team_id: str, name: str, crest: str | None) -> None:
+    row = cache.get(team_id) or db.get(Team, team_id)
+    if row:
+        row.name = name
+        if crest:
+            row.crest_url = crest
+    else:
+        row = Team(id=team_id, name=name, crest_url=crest)
+        db.add(row)
+    cache[team_id] = row
+
+
+def _ensure_competition(db: Session, competition_id: str, name: str) -> None:
+    existing = db.get(Competition, competition_id)
+    if existing:
+        existing.name = name
+        existing.provider = "football-data"
+        return
+    db.add(Competition(id=competition_id, name=name, provider="football-data"))
+
+
+def _score(item: dict) -> tuple[int | None, int | None]:
+    block = item.get("score") or {}
+    full = block.get("fullTime") or {}
+    regular = block.get("regularTime") or {}
+    home = full.get("home")
+    away = full.get("away")
+    if home is None:
+        home = regular.get("home")
+    if away is None:
+        away = regular.get("away")
+    return home, away
+
+
+def _upsert_match(db: Session, teams: dict[str, Team], item: dict, competition_id: str) -> bool:
+    home = item.get("homeTeam") or {}
+    away = item.get("awayTeam") or {}
+    if not item.get("id") or not home.get("id") or not away.get("id"):
+        return False
+    home_id = f"fd-{home['id']}"
+    away_id = f"fd-{away['id']}"
+    _upsert_team(db, teams, home_id, home.get("name") or "Home", home.get("crest"))
+    _upsert_team(db, teams, away_id, away.get("name") or "Away", away.get("crest"))
+    kickoff = datetime.fromisoformat(item["utcDate"].replace("Z", "+00:00"))
+    home_score, away_score = _score(item)
+    status = STATUS_MAP.get(item.get("status"), "scheduled")
+    match_id = f"fd-{item['id']}"
+    row = db.get(Match, match_id)
+    values = dict(
+        competition_id=competition_id,
+        home_team_id=home_id,
+        away_team_id=away_id,
+        kickoff_utc=kickoff,
+        status=status,
+        minute=item.get("minute"),
+        updated_at=datetime.now(timezone.utc),
+        provider="football-data",
+    )
+    if home_score is not None:
+        values["home_score"] = home_score
+    elif row is None:
+        values["home_score"] = None
+    if away_score is not None:
+        values["away_score"] = away_score
+    elif row is None:
+        values["away_score"] = None
+    if row:
+        for key, value in values.items():
+            setattr(row, key, value)
+    else:
+        db.add(Match(id=match_id, **values))
+    return True
+
+
+def _competition_id_from_item(item: dict, fallback: str | None = None) -> str | None:
+    code = ((item.get("competition") or {}).get("code")) or None
+    if code and code in COMPETITIONS:
+        return COMPETITIONS[code][0]
+    return fallback
+
+
+def _history_year(now: datetime | None = None) -> int:
+    now = now or datetime.now(timezone.utc)
+    return now.year - 1 if now.month >= 7 else now.year - 2
+
+
+def _finished_between(db: Session, start: datetime, end: datetime) -> int:
+    return (
+        db.query(Match.id)
+        .filter(
+            Match.provider == "football-data",
+            Match.status == "finished",
+            Match.kickoff_utc >= start,
+            Match.kickoff_utc < end,
+        )
+        .count()
+    )
+
+
+def _pull_competitions(db: Session, client: httpx.Client, teams: dict[str, Team], params: dict | None = None) -> int:
+    count = 0
+    for code, (competition_id, name) in COMPETITIONS.items():
+        _ensure_competition(db, competition_id, name)
+        response = client.get(
+            f"https://api.football-data.org/v4/competitions/{code}/matches",
+            params=params,
+        )
+        if response.status_code != 200:
+            continue
+        for item in response.json().get("matches", []):
+            if _upsert_match(db, teams, item, competition_id):
+                count += 1
+        db.flush()
+        time.sleep(0.6)
+    return count
+
+
+def _finished_in_competition(db: Session, competition_id: str, start: datetime, end: datetime) -> int:
+    return (
+        db.query(Match.id)
+        .filter(
+            Match.provider == "football-data",
+            Match.competition_id == competition_id,
+            Match.status == "finished",
+            Match.kickoff_utc >= start,
+            Match.kickoff_utc < end,
+        )
+        .count()
+    )
+
+
+def ingest_history_seasons(db: Session) -> int:
+    """Pull the last completed season so early-year rates are not 2-game samples."""
+    if not settings.football_data_token:
+        return 0
+    year = _history_year()
+    start = datetime(year, 7, 1, tzinfo=timezone.utc)
+    end = datetime(year + 1, 7, 1, tzinfo=timezone.utc)
+    missing = [
+        code
+        for code, (competition_id, _name) in COMPETITIONS.items()
+        if _finished_in_competition(db, competition_id, start, end) < 80
+    ]
+    if not missing and _finished_between(db, start, end) >= 200:
+        return 0
+    teams: dict[str, Team] = {}
+    count = 0
+    with httpx.Client(timeout=30.0, headers={"X-Auth-Token": settings.football_data_token}) as client:
+        for code, (competition_id, name) in COMPETITIONS.items():
+            if code not in missing and _finished_in_competition(db, competition_id, start, end) >= 80:
+                continue
+            _ensure_competition(db, competition_id, name)
+            response = client.get(
+                f"https://api.football-data.org/v4/competitions/{code}/matches",
+                params={"season": year},
+            )
+            if response.status_code != 200:
+                continue
+            for item in response.json().get("matches", []):
+                if _upsert_match(db, teams, item, competition_id):
+                    count += 1
+            db.flush()
+            time.sleep(0.7)
+    if count:
+        db.commit()
+    return count
+
+
+def ingest_football_data(db: Session) -> int:
+    if not settings.football_data_token:
+        return 0
+    teams: dict[str, Team] = {}
+    with httpx.Client(timeout=30.0, headers={"X-Auth-Token": settings.football_data_token}) as client:
+        count = _pull_competitions(db, client, teams)
+    count += ingest_history_seasons(db)
+    db.commit()
+    refresh_predictions(db, is_demo=False)
+    return count
+
+
+_last_live_refresh = 0.0
+_LIVE_REFRESH_SECONDS = 45.0
+
+
+def refresh_live_snapshot(db: Session) -> int:
+    """Upsert the current match window from football-data (today plus the next week)."""
+    global _last_live_refresh
+    if not settings.football_data_token:
+        return 0
+    now = time.monotonic()
+    if now - _last_live_refresh < _LIVE_REFRESH_SECONDS:
+        return 0
+    _last_live_refresh = now
+    utc_now = datetime.now(timezone.utc)
+    date_from = (utc_now - timedelta(days=1)).date().isoformat()
+    date_to = (utc_now + timedelta(days=8)).date().isoformat()
+    params = {
+        "dateFrom": date_from,
+        "dateTo": date_to,
+        "competitions": COMPETITION_CODES,
+    }
+    try:
+        with httpx.Client(timeout=8.0, headers={"X-Auth-Token": settings.football_data_token}) as client:
+            response = client.get("https://api.football-data.org/v4/matches", params=params)
+            if response.status_code != 200:
+                response = client.get("https://api.football-data.org/v4/matches")
+            if response.status_code != 200:
+                return 0
+            payload = response.json()
+    except Exception:
+        return 0
+
+    for code, (competition_id, name) in COMPETITIONS.items():
+        _ensure_competition(db, competition_id, name)
+    db.flush()
+
+    teams: dict[str, Team] = {}
+    updated = 0
+    for item in payload.get("matches", []):
+        competition_id = _competition_id_from_item(item)
+        if not competition_id:
+            continue
+        if _upsert_match(db, teams, item, competition_id):
+            updated += 1
+    if updated:
+        db.commit()
+    return updated
