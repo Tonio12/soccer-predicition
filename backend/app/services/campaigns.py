@@ -30,7 +30,7 @@ from app.services.settlement import settle_campaigns
 from app.services.evidence import now_utc
 
 TEMPLATE_ID = "rollover-2-7"
-USER_TEMPLATE_ID = "user-campaign"
+MAX_LIVE_CAMPAIGNS = 10
 TARGET_ODDS = 2.0
 BAND_MIN = 2.00
 BAND_MAX = 2.20
@@ -340,6 +340,18 @@ def first_open_day(db: Session, time_zone: str) -> str:
     return _tomorrow_key(time_zone)
 
 
+def first_fillable_day(db: Session, time_zone: str, target: float) -> str:
+    """Anchor day 1 on the first unlocked date that can actually publish a slip."""
+    start = first_open_day(db, time_zone)
+    for offset in range(0, 3):
+        day = _shift_day(start, offset)
+        if not _day_unlocked(db, time_zone, day):
+            break
+        if _pick_legs(db, time_zone, day, target):
+            return day
+    return start
+
+
 def _day_unlocked(db: Session, time_zone: str, day: str) -> bool:
     """Today and tomorrow stay open so the next slip can be built from live prices."""
     return day <= _tomorrow_key(time_zone)
@@ -423,7 +435,7 @@ def _campaign_length(campaign: Campaign) -> int:
     return 1
 
 
-def get_active_campaign(db: Session) -> Campaign | None:
+def list_active_campaigns(db: Session) -> list[Campaign]:
     return (
         db.query(Campaign)
         .options(
@@ -432,25 +444,22 @@ def get_active_campaign(db: Session) -> Campaign | None:
         )
         .filter(Campaign.status.in_(["live", "open"]))
         .order_by(Campaign.created_at.desc())
-        .first()
+        .all()
     )
 
 
+def get_active_campaign(db: Session) -> Campaign | None:
+    """Newest live campaign — used for Home’s single combination slot."""
+    rows = list_active_campaigns(db)
+    return rows[0] if rows else None
+
+
 def ensure_user_template(db: Session, days: int, target: float) -> CampaignTemplate:
-    row = db.get(CampaignTemplate, USER_TEMPLATE_ID)
+    # One template row per campaign so concurrent runs keep their own length/target.
     name = f"{days}-day campaign · {target:.2f}"
     band_min, band_max = target, target * 1.10
-    if row:
-        row.name = name
-        row.days = days
-        row.odds_min = band_min
-        row.odds_max = band_max
-        row.markets = ["1x2", "btts", "goals_ou_2.5", "corners_ou_9.5"]
-        db.commit()
-        db.refresh(row)
-        return row
     row = CampaignTemplate(
-        id=USER_TEMPLATE_ID,
+        id=f"user-campaign-{uuid4().hex[:10]}",
         name=name,
         days=days,
         odds_min=band_min,
@@ -458,8 +467,7 @@ def ensure_user_template(db: Session, days: int, target: float) -> CampaignTempl
         markets=["1x2", "btts", "goals_ou_2.5", "corners_ou_9.5"],
     )
     db.add(row)
-    db.commit()
-    db.refresh(row)
+    db.flush()
     return row
 
 
@@ -475,15 +483,31 @@ def advance_campaign(db: Session, campaign: Campaign, time_zone: str) -> Campaig
     if campaign.status not in ("live", "open"):
         db.commit()
         return _load_campaign(db, campaign.id)
-    start = campaign.start_date or first_open_day(db, time_zone)
-    campaign.start_date = start
     zone = campaign.time_zone or time_zone
     campaign.time_zone = zone
+    target = campaign.target_odds or TARGET_ODDS
+    # Fresh campaigns (no published legs yet) start on the first day that can fill.
+    if not campaign.legs:
+        campaign.start_date = first_fillable_day(db, zone, target)
+    start = campaign.start_date or first_open_day(db, zone)
+    campaign.start_date = start
+    # Heal campaigns that skipped an empty day 1 and published day 2+ first.
+    published = {leg.day_index for leg in campaign.legs}
+    if published and 1 not in published:
+        shift = min(published) - 1
+        if shift > 0:
+            for leg in campaign.legs:
+                leg.day_index -= shift
+            start = _shift_day(start, shift)
+            campaign.start_date = start
+            db.flush()
+            db.expire(campaign, ["legs"])
     if any(leg.status == "lost" for leg in campaign.legs):
         campaign.status = "lost"
         db.commit()
         return _load_campaign(db, campaign.id)
     length = _campaign_length(campaign)
+    today = today_key(zone)
     for day_index in range(1, length + 1):
         day = _shift_day(start, day_index - 1)
         if not _day_unlocked(db, zone, day):
@@ -491,9 +515,13 @@ def advance_campaign(db: Session, campaign: Campaign, time_zone: str) -> Campaig
         existing = [leg for leg in campaign.legs if leg.day_index == day_index]
         if existing:
             continue
-        picked = _pick_legs(db, zone, day, campaign.target_odds or TARGET_ODDS)
+        picked = _pick_legs(db, zone, day, target)
         if picked:
             _write_day_legs(db, campaign.id, day_index, picked)
+            db.expire(campaign, ["legs"])
+        elif day >= today:
+            # Do not publish day 2+ while an earlier open day is still empty.
+            break
     end = _shift_day(start, length - 1)
     if today_key(zone) >= end and not _scheduled_on_date(db, zone, end):
         legs = db.query(CampaignLeg).filter_by(campaign_id=campaign.id).all()
@@ -510,10 +538,10 @@ def create_campaign(
 ) -> Campaign:
     target = round(max(1.2, min(target_odds, 10.0)), 2)
     length = max(1, min(int(days), 14))
-    for row in db.query(Campaign).filter(Campaign.status.in_(["live", "open"])).all():
-        row.status = "stopped"
+    if len(list_active_campaigns(db)) >= MAX_LIVE_CAMPAIGNS:
+        raise ValueError(f"at most {MAX_LIVE_CAMPAIGNS} live campaigns at once")
     template = ensure_user_template(db, length, target)
-    start = first_open_day(db, time_zone)
+    start = first_fillable_day(db, time_zone, target)
     campaign = Campaign(
         id=f"campaign-{uuid4().hex[:12]}",
         template_id=template.id,
@@ -547,9 +575,8 @@ def restore_campaign(db: Session, campaign_id: str, time_zone: str) -> Campaign:
         return advance_campaign(db, _load_campaign(db, campaign.id), time_zone)
     if campaign.status != "stopped":
         raise ValueError("only stopped campaigns can be restored")
-    for row in db.query(Campaign).filter(Campaign.status.in_(["live", "open"])).all():
-        if row.id != campaign.id:
-            row.status = "stopped"
+    if len(list_active_campaigns(db)) >= MAX_LIVE_CAMPAIGNS:
+        raise ValueError(f"at most {MAX_LIVE_CAMPAIGNS} live campaigns at once")
     campaign.status = "live"
     if not campaign.time_zone:
         campaign.time_zone = time_zone
@@ -570,10 +597,13 @@ def delete_campaign(db: Session, campaign_id: str) -> bool:
 def fill_campaign(
     db: Session, time_zone: str = "UTC", replace: bool = False
 ) -> Campaign | None:
-    campaign = get_active_campaign(db)
-    if not campaign:
+    active = list_active_campaigns(db)
+    if not active:
         return None
-    return advance_campaign(db, campaign, time_zone)
+    advanced = None
+    for campaign in active:
+        advanced = advance_campaign(db, campaign, time_zone)
+    return advanced
 
 
 def list_campaigns(db: Session, time_zone: str = "UTC") -> list[Campaign]:
@@ -585,8 +615,7 @@ def list_campaigns(db: Session, time_zone: str = "UTC") -> list[Campaign]:
     observe_existing_results(db)
     settle_campaigns(db)
     db.commit()
-    campaign = get_active_campaign(db)
-    if campaign:
+    for campaign in list_active_campaigns(db):
         advance_campaign(db, campaign, time_zone)
     return (
         db.query(Campaign)

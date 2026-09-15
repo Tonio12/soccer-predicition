@@ -1,135 +1,154 @@
-import { useRouter } from 'expo-router';
-import { StyleSheet, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
+import { CampaignHero } from '@/src/components/soccer/CampaignHero';
 import { CampaignLegRow } from '@/src/components/soccer/CampaignLegRow';
-import { Button } from '@/src/components/ui/Button';
 import { Icon } from '@/src/components/ui/Icon';
 import { Text } from '@/src/components/ui/Text';
 import {
+  campaignDayAt,
+  campaignDays,
   combinedOdds,
-  currentCampaignDay,
+  dayHeading,
+  dayIsBrowsable,
   dayStatusCopy,
   dayStatusTone,
-  earlierCampaignDays,
-  nextCampaignDay,
   targetFit,
 } from '@/src/lib/campaign';
-import { formatDateHeading, formatDayMonth, isoFromDateKey } from '@/src/lib/datetime';
+import { formatDateHeading, formatWeekdayShort, isoFromDateKey } from '@/src/lib/datetime';
 import { color, layout, radius, space } from '@/src/theme/tokens';
 import type { Campaign, CampaignDay } from '@/src/types/football';
 
 type CampaignDayBoardProps = {
   campaign: Campaign;
   timeZone: string;
+  onMore?: () => void;
+  manageable?: boolean;
 };
 
-export function CampaignDayBoard({ campaign, timeZone }: CampaignDayBoardProps) {
-  const router = useRouter();
-  const today = currentCampaignDay(campaign);
-  const tomorrow = nextCampaignDay(campaign);
-  const earlier = earlierCampaignDays(campaign);
-  const combined = combinedOdds(today);
+export function CampaignDayBoard({
+  campaign,
+  timeZone,
+  onMore,
+  manageable = true,
+}: CampaignDayBoardProps) {
+  const focusDay = campaign.currentDayIndex ?? 1;
+  const days = campaignDays(campaign);
+  const [selectedDayIndex, setSelectedDayIndex] = useState(focusDay);
+
+  useEffect(() => {
+    setSelectedDayIndex(focusDay);
+  }, [campaign.id, focusDay]);
+
+  const selected = campaignDayAt(campaign, selectedDayIndex) ?? days[0] ?? null;
+  const combined = combinedOdds(selected);
   const target = campaign.targetOdds ?? 2;
   const fit = targetFit(combined, target);
-  const dateLabel = today?.date
-    ? formatDateHeading(isoFromDateKey(today.date), timeZone)
+  const dateLabel = selected?.date
+    ? formatDateHeading(isoFromDateKey(selected.date), timeZone)
     : null;
-  const heading = today?.status === 'won' ? 'Today’s combination won'
-    : today?.status === 'lost' ? 'Today’s combination lost'
-    : today?.status === 'void' ? 'Today’s combination was voided'
-    : today?.status === 'complete' ? 'Today’s combination is complete' : 'Today’s combination';
-  const tomorrowDate = tomorrow?.date
-    ? formatDayMonth(isoFromDateKey(tomorrow.date), timeZone)
-    : null;
-  const tomorrowOpen = Boolean(
-    tomorrow && (tomorrow.legs.length > 0 || tomorrow.status === 'open' || tomorrow.status === 'live'),
-  );
+  const locked =
+    selected != null &&
+    !dayIsBrowsable(selected) &&
+    selected.status === 'upcoming';
 
   return (
     <View style={styles.stack}>
+      {manageable && onMore ? (
+        <CampaignHero
+          campaign={campaign}
+          timeZone={timeZone}
+          selectedDayIndex={selectedDayIndex}
+          onSelectDay={setSelectedDayIndex}
+          onMore={onMore}
+        />
+      ) : null}
+      <DayNavigator
+        campaign={campaign}
+        days={days}
+        selectedDayIndex={selectedDayIndex}
+        focusDayIndex={focusDay}
+        timeZone={timeZone}
+        onSelectDay={setSelectedDayIndex}
+      />
       <DayBlock
-        heading={heading}
+        heading={dayHeading(selected, focusDay)}
         dateLabel={dateLabel}
-        day={today}
+        day={selected}
         campaign={campaign}
         combined={combined}
         fit={fit}
         target={target}
-        reviewLabel="Review today’s selections"
-        onReview={() => router.push('/combination')}
+        locked={locked}
       />
-      {tomorrow ? (
-        tomorrowOpen ? (
-          <DayBlock
-            heading="Tomorrow’s combination"
-            dateLabel={tomorrowDate}
-            day={tomorrow}
-            campaign={campaign}
-            combined={combinedOdds(tomorrow)}
-            fit={targetFit(combinedOdds(tomorrow), target)}
-            target={target}
-            reviewLabel="Review tomorrow’s selections"
-            onReview={() => router.push('/combination')}
-          />
-        ) : (
-          <View
-            accessibilityLabel={`Later combination. Available ${tomorrowDate ?? 'on a later day'}.`}
-            style={styles.later}>
-            <Icon name="calendar" color={color.text.secondary} size={layout.iconNav} />
-            <View style={styles.laterCopy}>
-              <Text variant="label">Later days</Text>
-            <Text variant="bodySmall" tone="secondary">
-              {tomorrowDate
-                ? `From ${tomorrowDate} · opens when that calendar window is reached`
-                : 'Later campaign days open as their dates approach'}
-            </Text>
-            </View>
-          </View>
-        )
-      ) : null}
-      {earlier.length ? (
-        <View style={styles.journal}>
-          <Text variant="h3">Earlier days</Text>
-          <Text variant="bodySmall" tone="secondary">
-            Settled against regulation-time results. Pending is not winning.
-          </Text>
-          {earlier.map((day) => {
-            const dayCombined = combinedOdds(day);
-            const dayLabel = day.date
-              ? formatDateHeading(isoFromDateKey(day.date), timeZone)
-              : null;
-            return (
-              <View key={day.dayIndex} style={styles.journalDay}>
-                <View style={styles.journalHead}>
-                  <View style={styles.journalCopy}>
-                    <Text variant="label">
-                      Day {day.dayIndex}
-                      {dayLabel ? ` · ${dayLabel}` : ''}
-                    </Text>
-                    <Text variant="caption" tone={dayStatusTone(day.status)}>
-                      {dayStatusCopy(day.status)}
-                      {dayCombined != null ? ` · combined ${dayCombined.toFixed(2)}` : ''}
-                    </Text>
-                  </View>
-                </View>
-                {day.legs.length ? (
-                  day.legs.map((leg) => (
-                    <View key={`${leg.dayIndex}-${leg.matchId}`} style={styles.leg}>
-                      <CampaignLegRow leg={leg} book={day.book ?? campaign.book} />
-                    </View>
-                  ))
-                ) : (
-                  <Text variant="bodySmall" tone="secondary">
-                    No priced combination that day.
-                  </Text>
-                )}
-              </View>
-            );
-          })}
-        </View>
-      ) : null}
     </View>
   );
+}
+
+function DayNavigator({
+  campaign,
+  days,
+  selectedDayIndex,
+  focusDayIndex,
+  timeZone,
+  onSelectDay,
+}: {
+  campaign: Campaign;
+  days: CampaignDay[];
+  selectedDayIndex: number;
+  focusDayIndex: number;
+  timeZone: string;
+  onSelectDay: (dayIndex: number) => void;
+}) {
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      accessibilityRole="tablist"
+      accessibilityLabel={`${campaignTitleSafe(campaign)} day navigator`}
+      contentContainerStyle={styles.navigator}>
+      {days.map((day) => {
+        const selected = day.dayIndex === selectedDayIndex;
+        const focus = day.dayIndex === focusDayIndex;
+        const weekday = day.date
+          ? formatWeekdayShort(isoFromDateKey(day.date), timeZone)
+          : `D${day.dayIndex}`;
+        const locked = day.status === 'upcoming' && !day.legs.length;
+        return (
+          <Pressable
+            key={day.dayIndex}
+            accessibilityRole="tab"
+            accessibilityState={{ selected }}
+            accessibilityLabel={`Day ${day.dayIndex}${day.date ? `, ${weekday}` : ''}. ${dayStatusCopy(day.status)}`}
+            onPress={() => onSelectDay(day.dayIndex)}
+            style={({ pressed }) => [
+              styles.dayChip,
+              selected && styles.dayChipSelected,
+              pressed && styles.pressed,
+            ]}>
+            <Text variant="caption" tone={selected ? undefined : 'secondary'} style={selected ? styles.chipOnAccent : undefined}>
+              {weekday}
+            </Text>
+            <Text variant="label" style={selected ? styles.chipOnAccent : undefined}>
+              {day.dayIndex}
+            </Text>
+            <Text
+              variant="caption"
+              tone={selected ? undefined : dayStatusTone(day.status)}
+              style={selected ? styles.chipOnAccentMuted : undefined}
+              numberOfLines={1}>
+              {locked ? 'Later' : focus ? 'Focus' : dayStatusCopy(day.status)}
+            </Text>
+            {locked ? <Icon name="lock" size={layout.iconControl} color={selected ? color.accent.onPrimary : color.text.muted} /> : null}
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+function campaignTitleSafe(campaign: Campaign) {
+  return `${campaign.days}-day · ${(campaign.targetOdds ?? 2).toFixed(2)}`;
 }
 
 function DayBlock({
@@ -140,8 +159,7 @@ function DayBlock({
   combined,
   fit,
   target,
-  reviewLabel,
-  onReview,
+  locked,
 }: {
   heading: string;
   dateLabel: string | null;
@@ -150,8 +168,7 @@ function DayBlock({
   combined: number | null;
   fit: 'above' | 'below' | 'on';
   target: number;
-  reviewLabel: string;
-  onReview: () => void;
+  locked: boolean;
 }) {
   return (
     <View style={styles.dayBlock}>
@@ -161,6 +178,11 @@ function DayBlock({
           {dateLabel ? (
             <Text variant="bodySmall" tone="secondary">
               {dateLabel}
+            </Text>
+          ) : null}
+          {day ? (
+            <Text variant="caption" tone={dayStatusTone(day.status)}>
+              {dayStatusCopy(day.status)}
             </Text>
           ) : null}
         </View>
@@ -178,7 +200,7 @@ function DayBlock({
           </View>
         ) : null}
       </View>
-      {fit !== 'on' && combined != null ? (
+      {fit !== 'on' && combined != null && day?.status === 'live' ? (
         <View style={styles.warning} accessibilityRole="alert">
           <Icon name="alert" color={color.status.warning} size={layout.iconControl} />
           <Text variant="bodySmall" tone="warning" style={styles.flex}>
@@ -186,7 +208,17 @@ function DayBlock({
           </Text>
         </View>
       ) : null}
-      {day?.legs.length ? (
+      {locked ? (
+        <View style={styles.later}>
+          <Icon name="calendar" color={color.text.secondary} size={layout.iconNav} />
+          <View style={styles.laterCopy}>
+            <Text variant="label">Not published yet</Text>
+            <Text variant="bodySmall" tone="secondary">
+              Opens when that calendar window is reached. Pending is not winning.
+            </Text>
+          </View>
+        </View>
+      ) : day?.legs.length ? (
         <View>
           {day.legs.map((leg) => (
             <View key={`${leg.dayIndex}-${leg.matchId}`} style={styles.leg}>
@@ -196,8 +228,9 @@ function DayBlock({
         </View>
       ) : (
         <Text variant="bodySmall" tone="secondary">
-          No combination reaches your {target.toFixed(2)} target yet. Each pick needs at least a 70%
-          model-estimated chance and bookmaker odds, using different matches.
+          {day?.status === 'skipped'
+            ? 'No qualifying combination that day.'
+            : `No combination reaches your ${target.toFixed(2)} target yet. Each pick needs at least a 70% model-estimated chance and bookmaker odds, using different matches.`}
         </Text>
       )}
       {day?.legs.some((leg) => leg.validated === false) ? (
@@ -205,19 +238,43 @@ function DayBlock({
           Includes baseline predictions. Historical performance has not yet been validated.
         </Text>
       ) : null}
-      <Button
-        disabled={!day?.legs.length}
-        label={reviewLabel}
-        icon={<Icon name="arrow" color={color.accent.onPrimary} />}
-        onPress={onReview}
-      />
+      <Text variant="caption" tone="muted">
+        This campaign’s days are independent. Results are not guaranteed.
+      </Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   stack: {
-    gap: space[24],
+    gap: space[16],
+  },
+  navigator: {
+    gap: space[8],
+    paddingVertical: space[4],
+  },
+  dayChip: {
+    alignItems: 'center',
+    backgroundColor: color.bg.elevated,
+    borderRadius: radius.button,
+    gap: space[4],
+    minHeight: layout.touch,
+    minWidth: space[64],
+    paddingHorizontal: space[12],
+    paddingVertical: space[8],
+  },
+  dayChipSelected: {
+    backgroundColor: color.accent.primary,
+  },
+  chipOnAccent: {
+    color: color.accent.onPrimary,
+  },
+  chipOnAccentMuted: {
+    color: color.accent.onPrimary,
+    opacity: 0.82,
+  },
+  pressed: {
+    opacity: 0.88,
   },
   dayBlock: {
     gap: space[16],
@@ -265,20 +322,5 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: space[4],
     minWidth: 0,
-  },
-  journal: {
-    gap: space[16],
-  },
-  journalDay: {
-    borderColor: color.border.subtle,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    gap: space[8],
-    paddingTop: space[16],
-  },
-  journalHead: {
-    gap: space[4],
-  },
-  journalCopy: {
-    gap: space[4],
   },
 });

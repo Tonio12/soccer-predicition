@@ -14,12 +14,11 @@ const LENGTHS = [3, 5, 7, 10];
 
 type CampaignComposerProps = {
   timeZone: string;
-  replacing?: boolean;
   plain?: boolean;
   onCreated: (campaign: Campaign) => void;
 };
 
-export function CampaignComposer({ timeZone, replacing = false, plain = false, onCreated }: CampaignComposerProps) {
+export function CampaignComposer({ timeZone, plain = false, onCreated }: CampaignComposerProps) {
   const { showToast } = useToast();
   const [target, setTarget] = useState(2);
   const [days, setDays] = useState(7);
@@ -31,7 +30,7 @@ export function CampaignComposer({ timeZone, replacing = false, plain = false, o
       <Text variant="bodySmall" tone="secondary">
         Choose a combined-odds target and how many days to run. Each day is a mixed-market combination
         from that day’s bookmaker prices. Today and tomorrow stay open so the next slip can fill from
-        live prices; later days open as their dates approach.
+        live prices; later days open as their dates approach. You can run several campaigns at once.
       </Text>
       <Text variant="label">Target combined odds</Text>
       <View style={styles.chips}>
@@ -57,11 +56,6 @@ export function CampaignComposer({ timeZone, replacing = false, plain = false, o
           />
         ))}
       </View>
-      {replacing ? (
-        <Text variant="bodySmall" tone="warning">
-          Starting this campaign stops the one that is currently live. Its days stay in history.
-        </Text>
-      ) : null}
       <Button
         label={`Start ${days}-day campaign · ${target.toFixed(2)}`}
         loading={busy}

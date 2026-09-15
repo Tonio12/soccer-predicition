@@ -5,7 +5,8 @@ export function isLiveCampaign(campaign: Campaign) {
 }
 
 export function campaignTitle(campaign: Campaign) {
-  return `${campaign.days}-day rollover`;
+  const target = (campaign.targetOdds ?? 2).toFixed(2);
+  return `${campaign.days}-day · ${target}`;
 }
 
 export function campaignDays(campaign: Campaign): CampaignDay[] {
@@ -38,14 +39,23 @@ export function nextCampaignDay(campaign: Campaign): CampaignDay | null {
   return days.find((day) => day.dayIndex === current + 1) ?? null;
 }
 
-/** Settled or skipped days before the current focus day — the campaign journal. */
-export function earlierCampaignDays(campaign: Campaign): CampaignDay[] {
-  const current = campaign.currentDayIndex ?? 1;
-  return campaignDays(campaign).filter(
-    (day) =>
-      day.dayIndex < current &&
-      (day.legs.length > 0 || ['won', 'lost', 'void', 'skipped', 'complete'].includes(day.status)),
-  );
+export function campaignDayAt(campaign: Campaign, dayIndex: number): CampaignDay | null {
+  return campaignDays(campaign).find((day) => day.dayIndex === dayIndex) ?? null;
+}
+
+export function dayHeading(day: CampaignDay | null, focusDayIndex: number): string {
+  if (!day) return 'Combination';
+  if (day.status === 'won') return `Day ${day.dayIndex} won`;
+  if (day.status === 'lost') return `Day ${day.dayIndex} lost`;
+  if (day.status === 'void') return `Day ${day.dayIndex} voided`;
+  if (day.dayIndex === focusDayIndex) return 'Today’s combination';
+  if (day.dayIndex === focusDayIndex + 1) return 'Tomorrow’s combination';
+  return `Day ${day.dayIndex} combination`;
+}
+
+export function dayIsBrowsable(day: CampaignDay | null): boolean {
+  if (!day) return false;
+  return day.legs.length > 0 || ['won', 'lost', 'void', 'skipped', 'complete', 'live', 'open'].includes(day.status);
 }
 
 export function dayStatusCopy(status: string) {

@@ -4,8 +4,6 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { deleteCampaign, fetchCampaigns, restoreCampaign, stopCampaign } from '@/src/api/client';
 import { CampaignComposer } from '@/src/components/soccer/CampaignComposer';
 import { CampaignDayBoard } from '@/src/components/soccer/CampaignDayBoard';
-import { CampaignHero } from '@/src/components/soccer/CampaignHero';
-import { CampaignLegRow } from '@/src/components/soccer/CampaignLegRow';
 import { PlanGate } from '@/src/components/soccer/PlanGate';
 import { Button } from '@/src/components/ui/Button';
 import { EmptyState } from '@/src/components/ui/EmptyState';
@@ -15,8 +13,8 @@ import { SegmentedTabs } from '@/src/components/ui/SegmentedTabs';
 import { Sheet } from '@/src/components/ui/Sheet';
 import { Text } from '@/src/components/ui/Text';
 import { useToast } from '@/src/components/ui/Toast';
-import { campaignDays, campaignTitle, dayStatusCopy, dayStatusTone, isLiveCampaign } from '@/src/lib/campaign';
-import { formatCampaignRange, formatDateHeading, isoFromDateKey } from '@/src/lib/datetime';
+import { campaignTitle, isLiveCampaign } from '@/src/lib/campaign';
+import { formatCampaignRange } from '@/src/lib/datetime';
 import { color, editorial, layout, radius, space } from '@/src/theme/tokens';
 import { useCatalog } from '@/src/store/catalog';
 import { useSettings } from '@/src/store/settings';
@@ -37,6 +35,8 @@ export default function CampaignsScreen() {
   const [openHistoryId, setOpenHistoryId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [restoringId, setRestoringId] = useState<string | null>(null);
+
+  const [actionsCampaignId, setActionsCampaignId] = useState<string | null>(null);
 
   const retry = useCallback(() => {
     setLoading(true);
@@ -70,13 +70,22 @@ export default function CampaignsScreen() {
     return () => controller.abort();
   }, [isPro, nonce, retry, showToast, timeZone]);
 
-  const live = campaigns.find(isLiveCampaign) ?? null;
+  const liveCampaigns = campaigns.filter(isLiveCampaign);
   const history = campaigns.filter((campaign) => !isLiveCampaign(campaign));
+  const actionsCampaign =
+    liveCampaigns.find((campaign) => campaign.id === actionsCampaignId) ?? liveCampaigns[0] ?? null;
 
   const openComposer = () => {
     setActionsOpen(false);
     setConfirmStop(false);
+    setActionsCampaignId(null);
     setComposerOpen(true);
+  };
+
+  const openActions = (campaignId: string) => {
+    setActionsCampaignId(campaignId);
+    setConfirmStop(false);
+    setActionsOpen(true);
   };
 
   return (
@@ -125,22 +134,22 @@ export default function CampaignsScreen() {
             onChange={(id) => setTab(id as 'active' | 'history')}
           />
           {tab === 'active' ? (
-            live ? (
-              <>
-                <CampaignHero
-                  campaign={live}
-                  timeZone={timeZone}
-                  onMore={() => {
-                    setConfirmStop(false);
-                    setActionsOpen(true);
-                  }}
-                />
-                <CampaignDayBoard campaign={live} timeZone={timeZone} />
-              </>
+            liveCampaigns.length ? (
+              <View style={styles.liveStack}>
+                {liveCampaigns.map((campaign) => (
+                  <View key={campaign.id} style={styles.liveBlock}>
+                    <CampaignDayBoard
+                      campaign={campaign}
+                      timeZone={timeZone}
+                      onMore={() => openActions(campaign.id)}
+                    />
+                  </View>
+                ))}
+              </View>
             ) : (
               <EmptyState
                 title="No live campaign"
-                body="Start a campaign to build a daily combination from that day’s bookmaker prices. Today and tomorrow stay open."
+                body="Start a campaign to build a daily combination from that day’s bookmaker prices. Today and tomorrow stay open. You can run more than one at a time."
                 action={<Button label="Start campaign" onPress={openComposer} />}
               />
             )
@@ -192,11 +201,7 @@ export default function CampaignsScreen() {
                                 if (campaign.id.startsWith('campaign-demo')) {
                                   setCampaigns((current) =>
                                     current.map((item) =>
-                                      item.id === campaign.id
-                                        ? { ...item, status: 'live' }
-                                        : item.status === 'live' || item.status === 'open'
-                                          ? { ...item, status: 'stopped' }
-                                          : item,
+                                      item.id === campaign.id ? { ...item, status: 'live' } : item,
                                     ),
                                   );
                                   setRestoringId(null);
@@ -237,37 +242,9 @@ export default function CampaignsScreen() {
                         }}
                       />
                     </View>
-                    {open
-                      ? campaignDays(campaign).map((day) => (
-                          <View key={day.dayIndex} style={styles.historyDay}>
-                            <Text variant="label">
-                              Day {day.dayIndex}
-                              {day.date
-                                ? ` · ${formatDateHeading(isoFromDateKey(day.date), timeZone)}`
-                                : ''}
-                            </Text>
-                            <Text variant="caption" tone={dayStatusTone(day.status)}>
-                              {dayStatusCopy(day.status)}
-                              {day.combinedOdds != null
-                                ? ` · combined ${day.combinedOdds.toFixed(2)}`
-                                : ''}
-                            </Text>
-                            {day.legs.length ? (
-                              day.legs.map((leg) => (
-                                <CampaignLegRow
-                                  key={`${leg.dayIndex}-${leg.matchId}`}
-                                  leg={leg}
-                                  book={day.book ?? campaign.book}
-                                />
-                              ))
-                            ) : (
-                              <Text variant="bodySmall" tone="secondary">
-                                No priced combination that day.
-                              </Text>
-                            )}
-                          </View>
-                        ))
-                      : null}
+                    {open ? (
+                      <CampaignDayBoard campaign={campaign} timeZone={timeZone} manageable={false} />
+                    ) : null}
                   </View>
                 );
               })}
@@ -275,7 +252,7 @@ export default function CampaignsScreen() {
           ) : (
             <EmptyState
               title="No campaign history"
-              body="Stopped campaigns stay here so you can review past days. Restore brings a stopped campaign back to Active (and stops any live one). Removing deletes it."
+              body="Stopped campaigns stay here so you can review past days. Restore brings a stopped campaign back to Active alongside any others still running. Removing deletes it."
             />
           )}
           <Sheet
@@ -284,40 +261,44 @@ export default function CampaignsScreen() {
             onClose={() => {
               setActionsOpen(false);
               setConfirmStop(false);
+              setActionsCampaignId(null);
             }}>
-            {live ? (
+            {actionsCampaign ? (
               <View style={styles.actions}>
-                <Button label="Start new campaign" onPress={openComposer} />
+                <Button label="Start another campaign" onPress={openComposer} />
                 {confirmStop ? (
                   <>
                     <Text variant="bodySmall" tone="warning">
-                      Stop this campaign? Home will no longer show its combination. Past days stay in
-                      history.
+                      Stop {campaignTitle(actionsCampaign)}? Other live campaigns keep running. Past
+                      days stay in history.
                     </Text>
                     <Button
                       label="Stop campaign"
                       variant="destructive"
                       loading={busy}
                       onPress={() => {
+                        const id = actionsCampaign.id;
                         setBusy(true);
-                        stopCampaign(live.id, timeZone)
+                        stopCampaign(id, timeZone)
                           .then(() => {
                             refreshAll();
                             setActionsOpen(false);
                             setConfirmStop(false);
+                            setActionsCampaignId(null);
                             setBusy(false);
                             setTab('history');
                             showToast('Campaign stopped', { tone: 'success' });
                           })
                           .catch(() => {
-                            if (live.id.startsWith('campaign-demo')) {
+                            if (id.startsWith('campaign-demo')) {
                               setCampaigns((current) =>
                                 current.map((item) =>
-                                  item.id === live.id ? { ...item, status: 'stopped' } : item,
+                                  item.id === id ? { ...item, status: 'stopped' } : item,
                                 ),
                               );
                               setActionsOpen(false);
                               setConfirmStop(false);
+                              setActionsCampaignId(null);
                               setBusy(false);
                               setTab('history');
                               showToast('Campaign stopped', { tone: 'success' });
@@ -338,11 +319,10 @@ export default function CampaignsScreen() {
           </Sheet>
           <Sheet
             visible={composerOpen}
-            title={live ? 'Replace campaign' : 'New campaign'}
+            title="New campaign"
             onClose={() => setComposerOpen(false)}>
             <CampaignComposer
               timeZone={timeZone}
-              replacing={Boolean(live)}
               plain
               onCreated={() => {
                 refreshAll();
@@ -376,6 +356,12 @@ const styles = StyleSheet.create({
   stack: {
     gap: space[16],
   },
+  liveStack: {
+    gap: space[32],
+  },
+  liveBlock: {
+    gap: space[16],
+  },
   actions: {
     gap: space[8],
   },
@@ -394,11 +380,5 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: space[8],
-  },
-  historyDay: {
-    borderTopColor: color.border.subtle,
-    borderTopWidth: 1,
-    gap: space[8],
-    paddingTop: space[12],
   },
 });

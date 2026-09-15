@@ -27,7 +27,10 @@ def post_campaign(body: CampaignCreateIn, db: Session = Depends(get_db)):
 
     refresh_live_snapshot(db)
     refresh_upcoming_predictions(db, force=True)
-    campaign = create_campaign(db, body.targetOdds, body.days, body.timeZone)
+    try:
+        campaign = create_campaign(db, body.targetOdds, body.days, body.timeZone)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return serialize_campaign(db, campaign, body.timeZone)
 
 

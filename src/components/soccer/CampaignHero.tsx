@@ -3,19 +3,28 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Icon } from '@/src/components/ui/Icon';
 import { Text } from '@/src/components/ui/Text';
 import { campaignDays, campaignTitle } from '@/src/lib/campaign';
-import { formatCampaignRange, isoFromDateKey } from '@/src/lib/datetime';
+import { formatCampaignRange } from '@/src/lib/datetime';
 import { color, editorial, layout, radius, space } from '@/src/theme/tokens';
 import type { Campaign } from '@/src/types/football';
 
 type CampaignHeroProps = {
   campaign: Campaign;
   timeZone: string;
+  selectedDayIndex?: number;
+  onSelectDay?: (dayIndex: number) => void;
   onMore: () => void;
 };
 
-export function CampaignHero({ campaign, timeZone, onMore }: CampaignHeroProps) {
+export function CampaignHero({
+  campaign,
+  timeZone,
+  selectedDayIndex,
+  onSelectDay,
+  onMore,
+}: CampaignHeroProps) {
   const days = campaign.days;
-  const current = campaign.currentDayIndex ?? 1;
+  const focus = campaign.currentDayIndex ?? 1;
+  const selected = selectedDayIndex ?? focus;
   const range = campaign.startDate
     ? formatCampaignRange(campaign.startDate, days, timeZone)
     : null;
@@ -48,36 +57,53 @@ export function CampaignHero({ campaign, timeZone, onMore }: CampaignHeroProps) 
         </Pressable>
       </View>
       <Text variant="h3" style={styles.onAccent}>
-        Day {current} of {days}
+        Day {selected} of {days}
       </Text>
-      <View accessibilityLabel={`Day ${current} of ${days}`} style={styles.stepper}>
+      <View accessibilityLabel={`Day ${selected} of ${days}`} style={styles.stepper}>
         {Array.from({ length: days }, (_, index) => {
+          const dayIndex = index + 1;
           const day = campaignDays(campaign)[index];
           const won = day ? ['complete', 'won', 'void'].includes(day.status) : false;
           const lost = day?.status === 'lost';
-          const settled = won || lost || (!day && index < current - 1);
-          const currentDay = index === current - 1;
+          const settled = won || lost || (!day && dayIndex < focus);
+          const isSelected = dayIndex === selected;
+          const isFocus = dayIndex === focus;
+          const content = (
+            <View
+              style={[
+                styles.dot,
+                settled && styles.dotSettled,
+                won && styles.dotWon,
+                lost && styles.dotLost,
+                isSelected && styles.dotSelected,
+                isFocus && !isSelected && styles.dotFocus,
+              ]}>
+              {won ? (
+                <Icon name="check" size={layout.iconControl} color={color.accent.primary} />
+              ) : lost ? (
+                <Icon name="close" size={layout.iconControl} color={color.status.danger} />
+              ) : isSelected || isFocus ? (
+                <Text variant="caption" style={styles.stepNumber}>
+                  {dayIndex}
+                </Text>
+              ) : null}
+            </View>
+          );
           return (
-            <View key={index} style={[styles.stepPair, index > 0 && styles.stepGrow]}>
+            <View key={dayIndex} style={[styles.stepPair, index > 0 && styles.stepGrow]}>
               {index > 0 ? <View style={styles.line} /> : null}
-              <View
-                style={[
-                  styles.dot,
-                  settled && styles.dotSettled,
-                  won && styles.dotWon,
-                  lost && styles.dotLost,
-                  currentDay && styles.dotCurrent,
-                ]}>
-                {won ? (
-                  <Icon name="check" size={layout.iconControl} color={color.accent.primary} />
-                ) : lost ? (
-                  <Icon name="close" size={layout.iconControl} color={color.status.danger} />
-                ) : currentDay ? (
-                  <Text variant="caption" style={styles.stepNumber}>
-                    {index + 1}
-                  </Text>
-                ) : null}
-              </View>
+              {onSelectDay ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`View day ${dayIndex}`}
+                  accessibilityState={{ selected: isSelected }}
+                  onPress={() => onSelectDay(dayIndex)}
+                  style={styles.dotHit}>
+                  {content}
+                </Pressable>
+              ) : (
+                content
+              )}
             </View>
           );
         })}
@@ -147,6 +173,12 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 2,
   },
+  dotHit: {
+    alignItems: 'center',
+    height: layout.touch,
+    justifyContent: 'center',
+    minWidth: layout.touch,
+  },
   dot: {
     alignItems: 'center',
     backgroundColor: editorial.onAccentMuted,
@@ -155,12 +187,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     width: space[8],
   },
-  dotCurrent: {
+  dotSelected: {
     backgroundColor: 'transparent',
     borderColor: color.accent.onPrimary,
     borderWidth: 2,
     height: space[32],
     width: space[32],
+  },
+  dotFocus: {
+    height: space[24],
+    width: space[24],
   },
   dotSettled: {
     height: space[32],

@@ -394,7 +394,84 @@ def test_stopped_campaign_can_be_restored(db):
     restored = restore_campaign(db, campaign.id, "UTC")
     assert restored.id == campaign.id
     assert restored.status in ("live", "open", "complete")
-    assert db.get(type(campaign), other.id).status == "stopped"
+    assert db.get(type(campaign), other.id).status == "live"
+
+
+def test_multiple_live_campaigns(db):
+    a = fixture(db, "multi-a")
+    b = fixture(db, "multi-b")
+    c = fixture(db, "multi-c")
+    d = fixture(db, "multi-d")
+    for match in (a, b, c, d):
+        prices(db, match)
+        forecast(db, match)
+    db.commit()
+    first = create_campaign(db, 2.0, 3, "UTC")
+    second = create_campaign(db, 2.5, 5, "UTC")
+    assert first.status == "live"
+    assert second.status == "live"
+    assert first.id != second.id
+    assert first.target_odds == 2.0
+    assert second.target_odds == 2.5
+    assert first.day_count == 3
+    assert second.day_count == 5
+    assert first.template_id != second.template_id
+    from app.services.campaigns import list_active_campaigns
+
+    assert {row.id for row in list_active_campaigns(db)} == {first.id, second.id}
+
+
+def test_new_campaign_starts_at_day_one_for_higher_target(db):
+    """A 3.00 campaign must not inherit day 2 when today cannot hit 3.00."""
+    from datetime import datetime, timezone as tz
+    from app.services.campaigns import serialize_campaign, today_key, _shift_day
+
+    at = now_utc()
+    today = today_key("UTC")
+    tomorrow = _shift_day(today, 1)
+
+    def place(match_id, kickoff, home_odds):
+        match = fixture(db, match_id, offset=1)
+        match.kickoff_utc = kickoff
+        # Keep a coherent 1X2 overround so quote batches stay eligible.
+        draw, away = 4.0, 5.5
+        _store_book_odds(
+            db,
+            match.id,
+            "Bet365",
+            [("1x2", "home", home_odds), ("1x2", "draw", draw), ("1x2", "away", away)],
+            at,
+            match.id,
+        )
+        forecast(db, match)
+        return match
+
+    # Two short-priced homes ≈ 2.00 for today — cannot reach a 3.00 target.
+    place("today-a", at + timedelta(minutes=30), math.sqrt(2))
+    place("today-b", at + timedelta(minutes=90), math.sqrt(2))
+    # Three 1.45 homes ≈ 3.05 tomorrow (still inside odds_too_long vs 80% raw).
+    for idx, hour in enumerate((16, 18, 20), start=1):
+        place(
+            f"tom-{idx}",
+            datetime.fromisoformat(f"{tomorrow}T{hour:02d}:00:00").replace(tzinfo=tz.utc),
+            1.45,
+        )
+    db.commit()
+
+    low = create_campaign(db, 2.0, 5, "UTC")
+    low_out = serialize_campaign(db, low, "UTC")
+    assert low.start_date == today
+    assert low_out.currentDayIndex == 1
+    assert any(day.dayIndex == 1 and day.legs for day in low_out.track)
+
+    high = create_campaign(db, 3.0, 5, "UTC")
+    high_out = serialize_campaign(db, high, "UTC")
+    assert high.start_date == tomorrow
+    assert high_out.currentDayIndex == 1
+    day_one = next(day for day in high_out.track if day.dayIndex == 1)
+    assert day_one.legs
+    assert abs(day_one.combinedOdds - 3.0) < 0.31
+    assert not any(day.dayIndex == 2 and day.legs for day in high_out.track)
 
 
 @pytest.mark.parametrize(

@@ -127,6 +127,13 @@ export function formatDayMonth(isoUtc: string, timeZone: string): string {
   }).format(new Date(isoUtc));
 }
 
+export function formatWeekdayShort(isoUtc: string, timeZone: string): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    weekday: 'short',
+  }).format(new Date(isoUtc));
+}
+
 export function formatCampaignRange(startKey: string, days: number, timeZone: string): string {
   const start = isoFromDateKey(startKey);
   const end = isoFromDateKey(addDaysKey(startKey, Math.max(days, 1) - 1));
