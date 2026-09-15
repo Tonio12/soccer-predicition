@@ -45,6 +45,13 @@ class Probabilities(BaseModel):
 
 
 class PredictionOut(BaseModel):
+    featureCoverage: dict | None = None
+    evaluationMode: str = "baseline"
+    forecastId: int | None = None
+    rawProbabilities: dict[str, float] | None = None
+    marketProbabilities: dict[str, float] | None = None
+    dataCutoff: str | None = None
+    validated: bool = False
     matchId: str
     probabilities: Probabilities
     predictedOutcome: str
@@ -54,12 +61,85 @@ class PredictionOut(BaseModel):
     isDemo: bool = False
 
 
+class EvidenceSideOut(BaseModel):
+    matches: int
+    h2hMatches: int = 0
+    fields: dict[str, int] = Field(default_factory=dict)
+
+
+class EvidenceCoverageOut(BaseModel):
+    mode: str | None = None
+    cutoff: str | None = None
+    home: EvidenceSideOut
+    away: EvidenceSideOut
+
+
+class SampleProjectionOut(BaseModel):
+    id: str
+    label: str
+    home: float
+    away: float
+    sampleMatches: int = 0
+
+
+class CandidateOut(BaseModel):
+    market: str
+    family: str
+    selection: str
+    label: str
+    probability: float
+    quotedOdds: float | None = None
+    book: str | None = None
+    status: str
+    reason: str | None = None
+    isProMarket: bool = False
+
+
+class HeadlinePickOut(BaseModel):
+    market: str
+    family: str
+    selection: str
+    label: str
+    probability: float
+    quotedOdds: float | None = None
+    book: str | None = None
+    isProMarket: bool = False
+
+
 class FormItemOut(BaseModel):
     id: str
     opponent: str
     dateUtc: str
     result: str
     score: dict[str, int] | None = None
+
+
+class HeadToHeadMeetingOut(BaseModel):
+    fixtureId: str | None = None
+    kickoffUtc: str
+    competition: str | None = None
+    homeName: str
+    awayName: str
+    homeGoals: int
+    awayGoals: int
+    totalGoals: int
+
+
+class HeadToHeadOut(BaseModel):
+    source: str | None = None
+    meetings: list[HeadToHeadMeetingOut] = Field(default_factory=list)
+    under15Hits: int | None = None
+    meetingsUsed: int | None = None
+
+
+class EvidenceLayersOut(BaseModel):
+    summary: str | None = None
+    supportWeight: float | None = None
+    h2hWeight: float | None = None
+    supportSkipped: str | None = None
+    h2hSkipped: str | None = None
+    h2hConflict: str | None = None
+    baselineTip: str | None = None
 
 
 class StatRowOut(BaseModel):
@@ -125,9 +205,23 @@ class MatchBundleOut(BaseModel):
     awayForm: list[FormItemOut] = Field(default_factory=list)
     stats: list[StatRowOut] = Field(default_factory=list)
     markets: list[MarketOut] = Field(default_factory=list)
+    evidenceCoverage: EvidenceCoverageOut | None = None
+    sampleProjections: list[SampleProjectionOut] = Field(default_factory=list)
+    headToHead: HeadToHeadOut | None = None
+    evidenceLayers: EvidenceLayersOut | None = None
+    candidates: list[CandidateOut] = Field(default_factory=list)
+    headlinePick: HeadlinePickOut | None = None
 
 
 class CampaignLegOut(BaseModel):
+    validated: bool = False
+    selection: str | None = None
+    book: str | None = None
+    forecastId: int | None = None
+    quoteId: int | None = None
+    publishedAt: str | None = None
+    probabilityLower: float | None = None
+    quotedOdds: float | None = None
     dayIndex: int
     matchId: str
     label: str
@@ -139,6 +233,10 @@ class CampaignLegOut(BaseModel):
 
 
 class CampaignDayOut(BaseModel):
+    combinedProbability: float | None = None
+    probabilityAssumption: str = (
+        "Independent match outcomes; not a guarantee or confidence interval"
+    )
     dayIndex: int
     date: str
     status: str

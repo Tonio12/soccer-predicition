@@ -1,21 +1,46 @@
 from datetime import datetime, timedelta, timezone
+import math
 
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.models import BoycottLog, Match, MatchStat, MarketSelection
+from app.models import BoycottLog, Forecast, Match, MatchStat, MarketSelection, StatObservation
+from app.modeling.training import DEFAULT_MARKETS
+from app.modeling.team_context import public_snapshot
+from app.services.quotes import latest_batches, screen_selection
+from app.services.poisson import latest_forecast
+from app.services.market_specs import is_pro_market, market_label, parse_market
+from app.services.evidence import now_utc
+from app.config import settings
 from app.schemas import (
     BookmakerOddsOut,
+    CandidateOut,
     CompetitionRef,
+    EvidenceCoverageOut,
+    EvidenceSideOut,
     FormItemOut,
+    HeadlinePickOut,
+    HeadToHeadMeetingOut,
+    HeadToHeadOut,
+    EvidenceLayersOut,
     MarketOut,
     MatchBundleOut,
     MatchOut,
     PredictionOut,
     Probabilities,
+    SampleProjectionOut,
     Score,
     StatRowOut,
     TeamRef,
+)
+
+PROJECTION_FAMILIES = (
+    ("goals", "Goals"),
+    ("corners", "Corners"),
+    ("shots", "Shots"),
+    ("shots_on_target", "Shots on target"),
+    ("saves", "Saves"),
+    ("offsides", "Offsides"),
 )
 
 FINISHED = "finished"
@@ -27,33 +52,16 @@ def _iso(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _bookmaker_odds(match: Match) -> BookmakerOddsOut | None:
-    rows = match.odds if "odds" in match.__dict__ else []
-    by_book: dict[str, dict[str, float]] = {}
-    for row in rows:
-        if row.market != "1x2":
-            continue
-        by_book.setdefault(row.book, {})[row.selection] = row.odds
-    preferred = ("Bet365", "1xBet")
-    skip = {"sharp", "retail_a", "retail_b"}
-    for book in preferred:
-        selections = by_book.get(book) or {}
-        if {"home", "draw", "away"} <= selections.keys():
+def _bookmaker_odds(db: Session, match: Match) -> BookmakerOddsOut | None:
+    if match.status != "scheduled":
+        return None
+    for (book, market), quotes in latest_batches(db, match.id).items():
+        if market == "1x2":
             return BookmakerOddsOut(
                 book=book,
-                home=selections["home"],
-                draw=selections["draw"],
-                away=selections["away"],
-            )
-    for book, selections in by_book.items():
-        if book in skip:
-            continue
-        if {"home", "draw", "away"} <= selections.keys():
-            return BookmakerOddsOut(
-                book=book,
-                home=selections["home"],
-                draw=selections["draw"],
-                away=selections["away"],
+                home=quotes["home"].odds,
+                draw=quotes["draw"].odds,
+                away=quotes["away"].odds,
             )
     return None
 
@@ -96,7 +104,11 @@ def _avg_stat(db: Session, team_id: str, before: datetime, field: str) -> float 
     rows = (
         db.query(MatchStat)
         .join(Match, Match.id == MatchStat.match_id)
-        .filter(MatchStat.team_id == team_id, Match.kickoff_utc < before, Match.status == FINISHED)
+        .filter(
+            MatchStat.team_id == team_id,
+            Match.kickoff_utc < before,
+            Match.status == FINISHED,
+        )
         .order_by(Match.kickoff_utc.desc())
         .limit(5)
         .all()
@@ -107,7 +119,9 @@ def _avg_stat(db: Session, team_id: str, before: datetime, field: str) -> float 
     return round(sum(values) / len(values), 1)
 
 
-def _goal_avg(db: Session, team_id: str, before: datetime, scored: bool) -> float | None:
+def _goal_avg(
+    db: Session, team_id: str, before: datetime, scored: bool
+) -> float | None:
     rows = (
         db.query(Match)
         .filter(Match.status == FINISHED, Match.kickoff_utc < before)
@@ -129,6 +143,351 @@ def _goal_avg(db: Session, team_id: str, before: datetime, scored: bool) -> floa
     return round(sum(totals) / len(totals), 2)
 
 
+PREFERRED_BOOKS = ("Bet365", "1xBet")
+CANDIDATE_REASONS = {
+    "odds_too_long": "Withheld because market odds were unusually long versus the model.",
+    "book_disagreement": "Withheld because bookmakers disagreed too widely.",
+    "insufficient_data": "Withheld because recent team samples are too thin.",
+    "model_not_validated": "Withheld because this market is not yet chronologically validated.",
+    "stale_prediction": "Withheld because the forecast is stale.",
+    "insufficient_value": "Withheld because the conservative expected value is not positive.",
+    "demo_data": "Withheld because this is labeled demo data.",
+    "invalid_probability": "Withheld because the probability is not usable.",
+    "stale_or_unverified_quote": "Withheld because the quote could not be verified.",
+    "not_prematch": "Withheld because the match is no longer pre-match.",
+    "mismatched_evidence": "Withheld because forecast and quote evidence do not match.",
+    "h2h_conflict": "Withheld because recent head-to-head results conflict with this selection.",
+}
+STAT_FIELDS = (
+    ("shots", "Shots", None),
+    ("shots_on_target", "Shots on target", None),
+    ("corners", "Corners", None),
+    ("saves", "Saves", None),
+    ("offsides", "Offsides", None),
+    ("possession", "Possession", "%"),
+    ("xg", "Expected goals", None),
+    ("yellow_cards", "Yellow cards", None),
+)
+CANONICAL_MARKETS = {
+    market
+    for markets in DEFAULT_MARKETS.values()
+    for market in markets
+    if market != "1x2"
+}
+HEADLINE_MARKETS = {"1x2", *CANONICAL_MARKETS}
+
+
+def model_percent(probability: float) -> int:
+    if probability <= 0:
+        return 0
+    if probability >= 1:
+        return 100
+    return min(99, max(1, round(probability * 100)))
+
+
+def _obs_avg(db: Session, team_id: str, before: datetime, field: str) -> float | None:
+    rows = (
+        db.query(StatObservation)
+        .join(Match, Match.id == StatObservation.match_id)
+        .filter(
+            StatObservation.team_id == team_id,
+            StatObservation.is_demo.is_(False),
+            StatObservation.period == "regular_time",
+            Match.kickoff_utc < before,
+            Match.status == FINISHED,
+        )
+        .order_by(Match.kickoff_utc.desc(), StatObservation.id.desc())
+        .limit(40)
+        .all()
+    )
+    latest = {}
+    for row in rows:
+        latest.setdefault(row.match_id, row)
+    values = []
+    for row in latest.values():
+        value = (row.values or {}).get(field)
+        if value is None:
+            continue
+        values.append(value)
+        if len(values) >= 5:
+            break
+    if not values:
+        return None
+    mean = sum(values) / len(values)
+    if field in {"possession", "pass_accuracy"}:
+        return round(mean * 100, 1)
+    return round(mean, 2 if field == "xg" else 1)
+
+
+def _coverage_out(db: Session, match: Match) -> EvidenceCoverageOut | None:
+    forecast = latest_forecast(db, match.id, "1x2")
+    snapshot = (forecast.evidence or {}).get("feature_coverage") if forecast else None
+    payload = None
+    if snapshot:
+        payload = public_snapshot(
+            {
+                "coverage": snapshot,
+                "mode": (forecast.evidence or {}).get("coverage_mode")
+                or "fixture_sample",
+                "cutoff": (forecast.evidence or {}).get("kickoff_utc"),
+            }
+        )
+    elif match.status == "scheduled":
+        from app.modeling.data import match_sample
+
+        sample = match_sample(
+            db, match, now_utc(), "goals", demo=match.provider == "bootstrap"
+        )
+        payload = public_snapshot(
+            {
+                "coverage": sample["coverage"],
+                "mode": sample["mode"],
+                "cutoff": now_utc().isoformat(),
+            }
+        )
+    if not payload:
+        return None
+    return EvidenceCoverageOut(
+        mode=payload["mode"],
+        cutoff=payload["cutoff"],
+        home=EvidenceSideOut(**payload["home"]),
+        away=EvidenceSideOut(**payload["away"]),
+    )
+
+
+def _team_sample_rate(rows, weights, team_id: str) -> tuple[float, int] | None:
+    """Simple average of what this team produced in the fixture sample (all venues)."""
+    items = []
+    for row, weight in zip(rows, weights):
+        if weight <= 0:
+            continue
+        if row["home"] == team_id:
+            items.append((float(row["home_value"]), float(weight)))
+        elif row["away"] == team_id:
+            items.append((float(row["away_value"]), float(weight)))
+    if not items:
+        return None
+    total_w = sum(weight for _, weight in items)
+    if total_w <= 0:
+        return None
+    mean = sum(value * weight for value, weight in items) / total_w
+    return mean, len(items)
+
+
+def _sample_projections(db: Session, match: Match) -> list[SampleProjectionOut]:
+    """Readable per-team rates from this fixture sample (not matchup-adjusted).
+
+    Market forecasts still use the venue/opponent baseline. Key Evidence shows what
+    each team has actually averaged in the sample, so a high-shot side stays high.
+    """
+    from app.modeling.core import weights
+    from app.modeling.data import match_sample
+
+    at = now_utc()
+    demo = match.provider == "bootstrap"
+    out: list[SampleProjectionOut] = []
+    for family, label in PROJECTION_FAMILIES:
+        sample = match_sample(db, match, at, family, demo=demo)
+        rows = sample.get("rows") or []
+        if not rows:
+            continue
+        w = weights(rows, at, settings.prediction_half_life_days)
+        home = _team_sample_rate(rows, w, match.home_team_id)
+        away = _team_sample_rate(rows, w, match.away_team_id)
+        if home is None or away is None:
+            continue
+        out.append(
+            SampleProjectionOut(
+                id=family,
+                label=label,
+                home=round(home[0], 2),
+                away=round(away[0], 2),
+                sampleMatches=home[1] + away[1],
+            )
+        )
+    return out
+
+
+def _head_to_head_out(db: Session, match: Match) -> HeadToHeadOut | None:
+    from app.models import HeadToHeadSnapshot
+    from app.services.h2h import H2H_LAST, load_meetings, meeting_hits_selection
+
+    row = db.get(HeadToHeadSnapshot, match.id)
+    meetings = load_meetings(db, match)
+    if not meetings and not row:
+        return None
+    under_hits = 0
+    used = 0
+    for meeting in meetings[:H2H_LAST]:
+        hit = meeting_hits_selection(meeting, "goals_ou_1.5", "under")
+        if hit is None:
+            continue
+        used += 1
+        if hit:
+            under_hits += 1
+    return HeadToHeadOut(
+        source=row.source if row else "local",
+        meetings=[
+            HeadToHeadMeetingOut(
+                fixtureId=item.get("fixtureId"),
+                kickoffUtc=item["kickoffUtc"],
+                competition=item.get("competition"),
+                homeName=item["homeName"],
+                awayName=item["awayName"],
+                homeGoals=int(item["homeGoals"]),
+                awayGoals=int(item["awayGoals"]),
+                totalGoals=int(item["totalGoals"]),
+            )
+            for item in meetings[:H2H_LAST]
+        ],
+        under15Hits=under_hits if used else None,
+        meetingsUsed=used or None,
+    )
+
+
+def _evidence_layers_out(db: Session, match: Match) -> EvidenceLayersOut | None:
+    for market in ("1x2", "goals_ou_2.5", "goals_ou_1.5", "btts"):
+        forecast = latest_forecast(db, match.id, market)
+        if not forecast:
+            continue
+        layers = (forecast.evidence or {}).get("layers")
+        if not isinstance(layers, dict):
+            continue
+        support = layers.get("support") or {}
+        h2h = layers.get("h2h") or {}
+        gates = layers.get("gates") or {}
+        baseline = layers.get("baseline") or {}
+        parts = []
+        sw = support.get("weight") if support.get("applied") else None
+        hw = h2h.get("weight") if h2h.get("applied") else None
+        if sw:
+            parts.append(f"support weight {sw:g}")
+        elif support.get("skipped"):
+            parts.append(f"support skipped ({support['skipped']})")
+        if hw:
+            parts.append(f"H2H weight {hw:g}")
+        elif h2h.get("skipped"):
+            parts.append(f"H2H skipped ({h2h['skipped']})")
+        conflict = gates.get("h2hConflictSelection")
+        if conflict:
+            parts.append(f"withheld tip {conflict}")
+        return EvidenceLayersOut(
+            summary=" · ".join(parts) if parts else "Baseline only",
+            supportWeight=float(sw) if sw is not None else None,
+            h2hWeight=float(hw) if hw is not None else None,
+            supportSkipped=support.get("skipped"),
+            h2hSkipped=h2h.get("skipped"),
+            h2hConflict=conflict,
+            baselineTip=baseline.get("tip"),
+        )
+    return None
+
+
+def _latest_forecasts(db: Session, match_id: str):
+    rows = (
+        db.query(Forecast)
+        .filter(Forecast.match_id == match_id, Forecast.generated_at <= now_utc())
+        .order_by(Forecast.generated_at.desc(), Forecast.id.desc())
+        .all()
+    )
+    latest = {}
+    for row in rows:
+        latest.setdefault(row.market, row)
+    return latest
+
+
+def _selection_candidates(db: Session, match: Match, markets: set[str]) -> list[CandidateOut]:
+    at = now_utc()
+    batches = latest_batches(db, match.id, at)
+    published = {
+        (row.market, row.side)
+        for row in db.query(MarketSelection).filter(
+            MarketSelection.match_id == match.id,
+            MarketSelection.published.is_(True),
+        )
+    }
+    out = []
+    for market, forecast in _latest_forecasts(db, match.id).items():
+        spec = parse_market(market)
+        if not spec or market not in markets or not forecast.calibrated:
+            continue
+        selection = max(forecast.calibrated, key=forecast.calibrated.get)
+        probability = forecast.calibrated[selection]
+        if probability is None or not math.isfinite(probability):
+            continue
+        quotes_by_book = {
+            book: quotes
+            for (book, name), quotes in batches.items()
+            if name == market
+        }
+        book = next(
+            (name for name in PREFERRED_BOOKS if name in quotes_by_book),
+            next(iter(quotes_by_book), None),
+        )
+        quotes = quotes_by_book.get(book) if book else None
+        quote = quotes.get(selection) if quotes else None
+        status = "unpriced"
+        reason = None
+        odds = quote.odds if quote is not None else None
+        if forecast.evidence.get("h2h_conflict_selection") == selection:
+            status = "withheld"
+            reason = CANDIDATE_REASONS["h2h_conflict"]
+        elif quote is not None:
+            withheld = screen_selection(
+                match, forecast, selection, quote, batches, at, require_value=False
+            )
+            if withheld:
+                status = "withheld"
+                reason = CANDIDATE_REASONS.get(withheld, withheld.replace("_", " "))
+            else:
+                status = "priced"
+        if (market, selection) in published:
+            status = "published"
+            reason = None
+        out.append(
+            CandidateOut(
+                market=market,
+                family=spec.family,
+                selection=selection,
+                label=f"{market_label(market, selection)} · {model_percent(probability)}% model probability",
+                probability=probability,
+                quotedOdds=odds,
+                book=book,
+                status=status,
+                reason=reason,
+                isProMarket=is_pro_market(market),
+            )
+        )
+    out.sort(key=lambda item: item.probability, reverse=True)
+    return out
+
+
+def _candidates(db: Session, match: Match) -> list[CandidateOut]:
+    return _selection_candidates(db, match, CANONICAL_MARKETS)[:12]
+
+
+def _headline_pick(db: Session, match: Match) -> HeadlinePickOut | None:
+    """Most likely priced selection across every supported market for this fixture."""
+    priced = [
+        item
+        for item in _selection_candidates(db, match, HEADLINE_MARKETS)
+        if item.status in {"priced", "published"}
+    ]
+    if not priced:
+        return None
+    best = priced[0]
+    return HeadlinePickOut(
+        market=best.market,
+        family=best.family,
+        selection=best.selection,
+        label=best.label,
+        probability=best.probability,
+        quotedOdds=best.quotedOdds,
+        book=best.book,
+        isProMarket=best.isProMarket,
+    )
+
+
 def assemble_bundle(db: Session, match: Match, compact: bool = False) -> MatchBundleOut:
     home = match.home_team
     away = match.away_team
@@ -143,7 +502,10 @@ def assemble_bundle(db: Session, match: Match, compact: bool = False) -> MatchBu
     invalid = False
     if prediction_row:
         total = prediction_row.home + prediction_row.draw + prediction_row.away
-        invalid = abs(total - 1) > 0.01
+        invalid = abs(total - 1) > 0.01 or not all(
+            math.isfinite(v) and 0 <= v <= 1
+            for v in (prediction_row.home, prediction_row.draw, prediction_row.away)
+        )
         if not invalid:
             prediction = PredictionOut(
                 matchId=match.id,
@@ -159,11 +521,26 @@ def assemble_bundle(db: Session, match: Match, compact: bool = False) -> MatchBu
                 isDemo=prediction_row.is_demo,
             )
 
+    frozen = latest_forecast(db, match.id, "1x2")
+    if prediction and frozen:
+        prediction.forecastId = frozen.id
+        prediction.rawProbabilities = frozen.raw
+        prediction.marketProbabilities = frozen.market_probabilities
+        prediction.dataCutoff = _iso(frozen.data_cutoff)
+        prediction.validated = frozen.evidence.get("validated", False)
+        prediction.featureCoverage = frozen.evidence.get("feature_coverage")
+        prediction.evaluationMode = frozen.evidence.get("evaluation_mode", "baseline")
     before = match.kickoff_utc
     stats: list[StatRowOut] = []
     markets: list[MarketOut] = []
     home_form: list[FormItemOut] = []
     away_form: list[FormItemOut] = []
+    coverage = None
+    projections: list[SampleProjectionOut] = []
+    head_to_head = None
+    evidence_layers = None
+    candidates: list[CandidateOut] = []
+    headline = _headline_pick(db, match)
 
     if not compact:
         stats = [
@@ -181,36 +558,62 @@ def assemble_bundle(db: Session, match: Match, compact: bool = False) -> MatchBu
                 home=_goal_avg(db, match.home_team_id, before, False),
                 away=_goal_avg(db, match.away_team_id, before, False),
             ),
-            StatRowOut(
-                id="shots",
-                label="Shots",
-                period="Last 5 completed matches",
-                home=_avg_stat(db, match.home_team_id, before, "shots"),
-                away=_avg_stat(db, match.away_team_id, before, "shots"),
-            ),
-            StatRowOut(
-                id="corners",
-                label="Corners",
-                period="Last 5 completed matches",
-                home=_avg_stat(db, match.home_team_id, before, "corners"),
-                away=_avg_stat(db, match.away_team_id, before, "corners"),
-            ),
         ]
+        for field, label, unit in STAT_FIELDS:
+            home_value = _obs_avg(db, match.home_team_id, before, field)
+            away_value = _obs_avg(db, match.away_team_id, before, field)
+            if home_value is None and field in (
+                "shots",
+                "shots_on_target",
+                "corners",
+                "saves",
+                "offsides",
+            ):
+                home_value = _avg_stat(db, match.home_team_id, before, field)
+            if away_value is None and field in (
+                "shots",
+                "shots_on_target",
+                "corners",
+                "saves",
+                "offsides",
+            ):
+                away_value = _avg_stat(db, match.away_team_id, before, field)
+            stats.append(
+                StatRowOut(
+                    id=field,
+                    label=label,
+                    period=(
+                        "Unavailable in recent completed matches"
+                        if home_value is None and away_value is None
+                        else "Last 5 completed matches with this statistic"
+                    ),
+                    unit=None if home_value is None and away_value is None else unit,
+                    home=home_value,
+                    away=away_value,
+                )
+            )
+        coverage = _coverage_out(db, match)
+        projections = _sample_projections(db, match)
+        head_to_head = _head_to_head_out(db, match)
+        evidence_layers = _evidence_layers_out(db, match)
+        candidates = _candidates(db, match)
         home_form = _form(db, match.home_team_id, before)
         away_form = _form(db, match.away_team_id, before)
         for row in (
             db.query(MarketSelection)
-            .filter(MarketSelection.match_id == match.id, MarketSelection.published.is_(True))
+            .filter(
+                MarketSelection.match_id == match.id,
+                MarketSelection.published.is_(True),
+            )
             .all()
         ):
-            noun = "corners" if row.market.startswith("corners") else "shots"
             markets.append(
                 MarketOut(
                     id=row.id,
                     market=row.market,
                     line=row.line,
                     side=row.side,
-                    label=f"{row.side.title()} {row.line:g} {noun} · {round(row.probability * 100)}% model probability",
+                    label=f"{market_label(row.market, row.side)} · {round(row.probability * 100)}% model probability",
                     probability=row.probability,
                     fairOdds=row.fair_odds,
                     consensusOdds=row.consensus_odds,
@@ -226,7 +629,9 @@ def assemble_bundle(db: Session, match: Match, compact: bool = False) -> MatchBu
         withheld = next(
             (
                 item
-                for item in sorted(match.boycotts, key=lambda row: row.created_at, reverse=True)
+                for item in sorted(
+                    match.boycotts, key=lambda row: row.created_at, reverse=True
+                )
                 if item.market == "1x2"
             ),
             None,
@@ -243,7 +648,9 @@ def assemble_bundle(db: Session, match: Match, compact: bool = False) -> MatchBu
         if withheld.reason == "odds_too_long":
             withheld_copy = "This selection was withheld because market odds were unusually long versus the model."
         elif withheld.reason == "book_disagreement":
-            withheld_copy = "This selection was withheld because bookmakers disagreed too widely."
+            withheld_copy = (
+                "This selection was withheld because bookmakers disagreed too widely."
+            )
         else:
             withheld_copy = "This selection was withheld because it could not be checked against liquid odds."
 
@@ -263,15 +670,23 @@ def assemble_bundle(db: Session, match: Match, compact: bool = False) -> MatchBu
         prediction=None if invalid else prediction,
         probabilitiesInvalid=invalid,
         withheldReason=withheld_copy,
-        bookmakerOdds=_bookmaker_odds(match),
+        bookmakerOdds=_bookmaker_odds(db, match),
         homeForm=home_form,
         awayForm=away_form,
         stats=stats,
         markets=markets,
+        evidenceCoverage=coverage,
+        sampleProjections=projections,
+        headToHead=head_to_head,
+        evidenceLayers=evidence_layers,
+        candidates=candidates,
+        headlinePick=headline,
     )
 
 
 def bundle_has_visible_pick(bundle: MatchBundleOut) -> bool:
+    if bundle.headlinePick:
+        return True
     if bundle.prediction and not bundle.probabilitiesInvalid:
         return True
     if bundle.withheldReason:
@@ -314,12 +729,7 @@ def list_bundles(
         )
     if competition:
         query = query.filter(Match.competition_id == competition)
-    if (
-        db.query(Match.id)
-        .filter(Match.provider == "football-data")
-        .first()
-        is not None
-    ):
+    if db.query(Match.id).filter(Match.provider == "football-data").first() is not None:
         query = query.filter(Match.provider == "football-data")
     rows = query.order_by(Match.kickoff_utc.asc()).all()
     return [

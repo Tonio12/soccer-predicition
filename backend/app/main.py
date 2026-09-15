@@ -6,7 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.db import Base, SessionLocal, engine
+from app.db import SessionLocal, engine
 from app.models import Match, Prediction
 from app.routers import admin, matches, platform
 from app.schemas import HealthOut
@@ -19,15 +19,9 @@ import app.models  # noqa: F401  ensure metadata is loaded
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    Base.metadata.create_all(bind=engine)
-    with engine.begin() as connection:
-        for statement in (
-            "ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS start_date VARCHAR",
-            "ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS time_zone VARCHAR",
-            "ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS target_odds FLOAT",
-            "ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS day_count INTEGER",
-        ):
-            connection.execute(text(statement))
+    from app.migrations import initialize_schema
+
+    initialize_schema(engine)
     db = SessionLocal()
     try:
         seed_if_empty(db)

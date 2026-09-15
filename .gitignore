@@ -45,3 +45,8 @@ backend/.venv/
 # generated native folders
 /ios
 /android
+
+# Local model reports, backups and test caches
+.local/
+.pytest_cache/
+backend/.pytest_cache/

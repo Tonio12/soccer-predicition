@@ -33,7 +33,7 @@ export function DailyCombination({ expanded = false }: { expanded?: boolean }) {
             : !campaign
               ? 'Create a campaign to build a daily combination from bookmaker prices.'
               : lookingAhead
-                ? 'Tomorrow’s combination is unlocking from that day’s prices.'
+                ? 'Tomorrow’s combination is building from that day’s bookmaker prices.'
                 : stakeDouble?.status === 'complete'
                   ? 'This day’s fixtures have finished.'
                   : 'No eligible combination yet for this day.'}
@@ -42,9 +42,9 @@ export function DailyCombination({ expanded = false }: { expanded?: boolean }) {
           {loading
             ? 'Loading the latest catalog and market prices.'
             : !campaign
-              ? 'Choose a combined-odds target and how many days to run. When a local day is over, the next day’s slip fills from that day’s bookmaker prices.'
+              ? 'Choose a combined-odds target and how many days to run. Today and tomorrow stay open so the next slip can fill from live bookmaker prices.'
               : lookingAhead
-                ? `Day ${dayIndex ?? 2} of ${dayCount ?? campaign.days} unlocks once today’s remaining fixtures are done.`
+                ? `Day ${dayIndex ?? 2} of ${dayCount ?? campaign.days} is available from tomorrow’s fixtures and prices.`
                 : 'A combination appears when enough remaining matches have bookmaker prices that multiply near your target.'}
         </Text>
         {!loading && (

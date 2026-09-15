@@ -2,6 +2,7 @@ import { Link } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
 import { Text } from '@/src/components/ui/Text';
+import { dayStatusCopy, dayStatusTone, legStatusCopy, legStatusTone } from '@/src/lib/campaign';
 import { formatDateHeading, isoFromDateKey } from '@/src/lib/datetime';
 import { color, radius, space } from '@/src/theme/tokens';
 import type { Campaign, CampaignDay } from '@/src/types/football';
@@ -12,23 +13,6 @@ type CampaignTrackProps = {
   compact?: boolean;
   framed?: boolean;
 };
-
-function statusTone(status: string): 'secondary' | 'warning' | 'danger' | 'muted' | 'accent' {
-  if (status === 'lost') return 'danger';
-  if (status === 'live') return 'warning';
-  if (status === 'upcoming') return 'muted';
-  if (status === 'complete') return 'accent';
-  if (status === 'void' || status === 'skipped') return 'muted';
-  return 'secondary';
-}
-
-function dayCopy(status: string) {
-  if (status === 'live') return 'Live';
-  if (status === 'complete') return 'Complete';
-  if (status === 'upcoming') return 'Unlocks after the previous day';
-  if (status === 'skipped') return 'No priced combination that day';
-  return status;
-}
 
 function trackDays(campaign: Campaign): CampaignDay[] {
   if (campaign.track?.length) return campaign.track;
@@ -73,8 +57,8 @@ export function CampaignTrack({ campaign, timeZone, compact = false, framed }: C
               Day {day.dayIndex}
               {day.date ? ` · ${formatDateHeading(isoFromDateKey(day.date), timeZone)}` : ''}
             </Text>
-            <Text variant="caption" tone={statusTone(day.status)}>
-              {dayCopy(day.status)}
+            <Text variant="caption" tone={dayStatusTone(day.status)}>
+              {dayStatusCopy(day.status)}
               {day.legs.length && Number.isFinite(combined)
                 ? ` · combined ${(day.book ?? campaign.book ?? 'Bet365')} ${combined.toFixed(2)}`
                 : ''}
@@ -90,11 +74,9 @@ export function CampaignTrack({ campaign, timeZone, compact = false, framed }: C
                     ? ` · ${Math.round(leg.probability * 100)}% model probability`
                     : ''}
                 </Text>
-                {leg.kickoffUtc ? (
-                  <Text variant="caption" tone="muted">
-                    {leg.status}
-                  </Text>
-                ) : null}
+                <Text variant="caption" tone={legStatusTone(leg.status)}>
+                  {legStatusCopy(leg.status)}
+                </Text>
               </View>
             ))}
           </View>

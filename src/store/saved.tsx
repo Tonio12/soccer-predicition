@@ -40,14 +40,18 @@ export function SavedProvider({ children }: { children: ReactNode }) {
       setSavedIds((current) => {
         const exists = current.includes(id);
         const next = exists ? current.filter((item) => item !== id) : [...current, id];
-        AsyncStorage.setItem(KEY, JSON.stringify(next)).catch(() => undefined);
+        AsyncStorage.setItem(KEY, JSON.stringify(next)).catch(() => {
+          showToast("Couldn't update saved picks", { tone: 'error' });
+        });
         if (exists) {
           showToast('Removed from saved', {
-            label: 'Undo',
-            onPress: () => persist([...next, id]),
+            action: {
+              label: 'Undo',
+              onPress: () => persist([...next, id]),
+            },
           });
         } else {
-          showToast('Prediction saved');
+          showToast('Prediction saved', { tone: 'success' });
         }
         return next;
       });

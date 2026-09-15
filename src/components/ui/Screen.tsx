@@ -16,6 +16,9 @@ type ScreenProps = {
   children?: ReactNode;
   headerRight?: ReactNode;
   showDemoBanner?: boolean;
+  showOfflineBanner?: boolean;
+  offlineCompact?: boolean;
+  onRetry?: () => void;
   scroll?: boolean;
   maxWidth?: number;
 };
@@ -26,6 +29,9 @@ export function Screen({
   children,
   headerRight,
   showDemoBanner = true,
+  showOfflineBanner = false,
+  offlineCompact = false,
+  onRetry,
   scroll = true,
   maxWidth = layout.contentMax,
 }: ScreenProps) {
@@ -34,7 +40,14 @@ export function Screen({
 
   const body = (
     <>
-      {offline ? <OfflineBanner lastUpdated={lastUpdated} timeZone={timeZone} /> : null}
+      {showOfflineBanner && offline ? (
+        <OfflineBanner
+          lastUpdated={lastUpdated}
+          timeZone={timeZone}
+          compact={offlineCompact}
+          onRetry={onRetry}
+        />
+      ) : null}
       {showDemoBanner && usingDemo ? <DemoBanner /> : null}
       {children}
     </>
@@ -44,16 +57,18 @@ export function Screen({
     <SafeAreaView edges={['top']} style={styles.safe}>
       <View style={[styles.gutter, { maxWidth }]}>
         {title ? (
-          <View style={styles.titleRow}>
-            <View style={styles.titleBlock}>
-              <Text variant="h1">{title}</Text>
-              {subtitle ? (
-                <Text variant="bodySmall" tone="secondary">
-                  {subtitle}
-                </Text>
-              ) : null}
+          <View style={styles.header}>
+            <View style={styles.titleRow}>
+              <View style={styles.titleText}>
+                <Text variant="h1">{title}</Text>
+              </View>
+              {headerRight}
             </View>
-            {headerRight}
+            {subtitle ? (
+              <Text variant="bodySmall" tone="secondary" style={styles.subtitle}>
+                {subtitle}
+              </Text>
+            ) : null}
           </View>
         ) : null}
         {scroll ? (
@@ -80,17 +95,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: layout.gutterMobile,
     width: '100%',
   },
-  titleRow: {
-    alignItems: 'flex-start',
-    flexDirection: 'row',
-    gap: space[12],
+  header: {
     marginBottom: space[16],
     marginTop: space[8],
   },
-  titleBlock: {
+  titleRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: space[12],
+  },
+  titleText: {
     flex: 1,
-    gap: space[4],
     minWidth: 0,
+  },
+  subtitle: {
+    marginTop: space[4],
   },
   fill: {
     flex: 1,

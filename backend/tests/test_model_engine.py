@@ -1,0 +1,761 @@
+import math
+from datetime import timedelta
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from app.modeling.core import (
+    baseline,
+    expected_counts,
+    fit_model,
+    market_probabilities,
+    score_grid,
+)
+from app.modeling.evaluation import probability_metrics, selection_metrics
+from app.models import (
+    Competition,
+    Forecast,
+    Match,
+    OddsSnapshot,
+    ProviderFixture,
+    ResultObservation,
+    Settlement,
+    Team,
+)
+from app.services.apifootball import _parse_book_bets, _store_book_odds, names_match
+from app.services.campaigns import (
+    SlipPick,
+    _choose_slip,
+    advance_campaign,
+    create_campaign,
+    restore_campaign,
+    stop_campaign,
+)
+from app.services.evidence import now_utc, results_as_of
+from app.services.poisson import latest_forecast, refresh_predictions
+from app.services.quotes import latest_batches, screen_selection
+from app.services.settlement import outcome, settle_campaigns
+from app.services.statistics_feed import parse_statistics
+
+
+def fixture(db, id="one", offset=6):
+    if not db.get(Competition, "league"):
+        db.add(Competition(id="league", name="League", provider="football-data"))
+        for t in ("a", "b", "c", "d"):
+            db.add(Team(id=t, name=t))
+        db.flush()
+    at = now_utc()
+    match = Match(
+        id=id,
+        competition_id="league",
+        home_team_id="a",
+        away_team_id="b",
+        kickoff_utc=at + timedelta(hours=offset),
+        status="scheduled",
+        updated_at=at,
+        provider="football-data",
+    )
+    db.add(match)
+    db.flush()
+    db.add(
+        ProviderFixture(
+            provider="api-football",
+            fixture_id=id,
+            match_id=id,
+            home_id="1",
+            away_id="2",
+            verified_at=at,
+        )
+    )
+    db.flush()
+    return match
+
+
+def prices(db, match, book="Bet365", age=0):
+    at = now_utc() - timedelta(minutes=age)
+    _store_book_odds(
+        db,
+        match.id,
+        book,
+        [("1x2", "home", math.sqrt(2)), ("1x2", "draw", 5.0), ("1x2", "away", 8.0)],
+        at,
+        match.id,
+    )
+    db.flush()
+    return latest_batches(db, match.id)
+
+
+def forecast(db, match):
+    at = now_utc()
+    row = Forecast(
+        match_id=match.id,
+        market="1x2",
+        generated_at=at,
+        data_cutoff=at,
+        model_version="test",
+        raw={"home": 0.8, "draw": 0.12, "away": 0.08},
+        calibrated={"home": 0.8, "draw": 0.12, "away": 0.08},
+        lower={"home": 0.75, "draw": 0.07, "away": 0.03},
+        is_demo=False,
+        evidence={"validated": True, "sufficient_data": True},
+    )
+    db.add(row)
+    db.flush()
+    return row
+
+
+def history(db, n=40, late=False):
+    at = now_utc()
+    fixture(db, "future")
+    for i in range(n):
+        match = Match(
+            id=f"h{i}",
+            competition_id="league",
+            home_team_id="a" if i % 2 else "b",
+            away_team_id="b" if i % 2 else "a",
+            kickoff_utc=at - timedelta(days=i + 2),
+            status="finished",
+            updated_at=at,
+            provider="football-data",
+            home_score=2,
+            away_score=1,
+        )
+        db.add(match)
+        db.flush()
+        db.add(
+            ResultObservation(
+                match_id=match.id,
+                available_at=now_utc()
+                if late
+                else match.kickoff_utc + timedelta(hours=2),
+                source="archive",
+                status="finished",
+                home_score=2,
+                away_score=1,
+                is_demo=False,
+            )
+        )
+    db.commit()
+
+
+def test_average_team_baseline_preserves_home_advantage():
+    at = now_utc()
+    rows = [
+        dict(
+            home="a",
+            away="b",
+            home_value=1.45,
+            away_value=1.15,
+            kickoff=at - timedelta(days=i),
+        )
+        for i in range(1, 30)
+    ]
+    assert baseline(rows, at, "a", "b") == pytest.approx((1.45, 1.15))
+
+
+def test_campaign_uses_more_high_probability_picks_instead_of_low_probability_pair():
+    def pick(i, p, odds, book="Bet365"):
+        return SlipPick(
+            SimpleNamespace(id=str(i), kickoff_utc=now_utc()),
+            "1x2",
+            "home",
+            book,
+            odds,
+            p,
+        )
+
+    first = [pick(i, 0.65, 2**0.5) for i in range(2)]
+    second = [pick(i + 2, 0.82, 2**0.2) for i in range(5)]
+    chosen = _choose_slip([[p] for p in first + second], 2.0)
+    assert len(chosen) == 5
+    assert {p.match.id for p in chosen} == {"2", "3", "4", "5", "6"}
+
+
+def test_no_forced_or_mixed_book_slips():
+    def pick(i, odds, book):
+        return SlipPick(
+            SimpleNamespace(id=i, kickoff_utc=now_utc()), "1x2", "home", book, odds, 0.8
+        )
+
+    assert _choose_slip([[pick("a", 1.42, "A")], [pick("b", 1.42, "B")]], 2.0) == []
+    assert _choose_slip([[pick("a", 1.1, "A")], [pick("b", 1.1, "A")]], 2.0) == []
+    assert _choose_slip([[pick("a", 2.0, "A")]], 2.0) == []
+
+
+def test_market_distributions_are_coherent():
+    grid = score_grid(1.5, 1.1, rho=-0.06)
+    for market in ("1x2", "btts", "goals_ou_2.5", "shots_most", "shots_home_ou_10.5"):
+        p = market_probabilities(grid, market)
+        assert sum(p.values()) == pytest.approx(1)
+        assert all(0 <= v <= 1 for v in p.values())
+    assert market_probabilities(grid, "goals_ou_2") is None
+    assert market_probabilities(grid, "shots_ou_2.25") is None
+
+
+def test_nb_has_greater_variance():
+    grid = score_grid(10, 8, alpha=0.3)
+    h = np.arange(grid.shape[0])
+    marginal = grid.sum(axis=1)
+    mean = (h * marginal).sum()
+    variance = ((h - mean) ** 2 * marginal).sum()
+    assert mean == pytest.approx(10, rel=0.001)
+    assert variance == pytest.approx(40, rel=0.001)
+
+
+def test_fitter_and_time_filter():
+    rng = np.random.default_rng(10)
+    at = now_utc()
+    rows = [
+        dict(
+            home="a" if i % 2 else "b",
+            away="b" if i % 2 else "a",
+            home_value=int(rng.poisson(1.5)),
+            away_value=int(rng.poisson(1.1)),
+            kickoff=at - timedelta(days=i + 2),
+            available_at=at - timedelta(days=i + 1),
+        )
+        for i in range(100)
+    ]
+    fit = fit_model(rows, at, "dixon_coles")
+    assert fit["training_matches"] == 100
+    assert all(0 < v < 5 for v in expected_counts(fit, "a", "b"))
+    rows.append(dict(rows[0], available_at=at + timedelta(days=1), home_value=999))
+    fit2 = fit_model(rows, at, "dixon_coles")
+    assert fit2["intercept"] == pytest.approx(fit["intercept"])
+
+
+def test_intraday_cutoff_and_result_revisions(db):
+    match = fixture(db, offset=-3)
+    at = now_utc()
+    db.add(
+        ResultObservation(
+            match_id=match.id,
+            available_at=at - timedelta(hours=1),
+            source="feed",
+            status="finished",
+            home_score=1,
+            away_score=0,
+            is_demo=False,
+        )
+    )
+    db.flush()
+    assert not results_as_of(db, at - timedelta(hours=2), "league")
+    assert results_as_of(db, at, "league")[0][0].home_score == 1
+    db.add(
+        ResultObservation(
+            match_id=match.id,
+            available_at=at + timedelta(hours=1),
+            source="feed",
+            status="finished",
+            home_score=3,
+            away_score=0,
+            is_demo=False,
+        )
+    )
+    db.flush()
+    assert results_as_of(db, at, "league")[0][0].home_score == 1
+
+
+def test_quote_freshness_append_only_and_complete_batch(db, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "odds_max_age_minutes", 30)
+    match = fixture(db)
+    assert prices(db, match, age=31) == {}
+    fresh = prices(db, match)
+    assert ("Bet365", "1x2") in fresh
+    assert db.query(OddsSnapshot).count() == 6
+    _store_book_odds(
+        db, match.id, "Bet365", [("1x2", "home", 1.5)], now_utc(), match.id
+    )
+    db.flush()
+    assert latest_batches(db, match.id) == {}
+
+
+def test_unknown_legacy_quotes_fail_closed(db):
+    match = fixture(db)
+    db.add(
+        OddsSnapshot(
+            match_id=match.id,
+            book="Bet365",
+            market="1x2",
+            selection="home",
+            odds=1.4,
+            captured_at=now_utc(),
+        )
+    )
+    db.flush()
+    assert latest_batches(db, match.id) == {}
+
+
+def test_screen_covers_value_validation_and_anomaly(db, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "selection_require_validated_model", True)
+    match = fixture(db)
+    batches = prices(db, match)
+    f = forecast(db, match)
+    q = batches[("Bet365", "1x2")]["home"]
+    assert screen_selection(match, f, "home", q, batches) is None
+    # Transient detached copies test rejection without mutating evidence.
+    p = SimpleNamespace(
+        **{
+            key: getattr(f, key)
+            for key in (
+                "match_id",
+                "market",
+                "is_demo",
+                "generated_at",
+                "data_cutoff",
+                "evidence",
+                "calibrated",
+                "raw",
+                "lower",
+            )
+        }
+    )
+    p.lower = {"home": 0.6}
+    assert screen_selection(match, p, "home", q, batches) == "insufficient_value"
+    p.evidence = {"validated": False, "sufficient_data": True}
+    assert screen_selection(match, p, "home", q, batches) == "model_not_validated"
+
+
+def test_forecast_history_and_finished_projection_are_frozen(db):
+    history(db)
+    refresh_predictions(db, False)
+    first = latest_forecast(db, "future", "1x2")
+    refresh_predictions(db, False)
+    assert db.query(Forecast).filter_by(match_id="future").count() == 2
+    match = db.get(Match, "future")
+    match.status = "finished"
+    db.commit()
+    refresh_predictions(db, False)
+    assert db.query(Forecast).filter_by(match_id="future").count() == 2
+    first.raw = {"home": 1.0}
+    with pytest.raises(ValueError, match="append-only"):
+        db.flush()
+
+
+def test_published_campaign_freezes_and_settles(db):
+    a = fixture(db, "a-match")
+    b = fixture(db, "b-match")
+    for match in (a, b):
+        prices(db, match)
+        forecast(db, match)
+    db.commit()
+    campaign = create_campaign(db, 2.0, 1, "UTC")
+    assert len(campaign.legs) == 2
+    ids = {l.id for l in campaign.legs}
+    a.status = "live"
+    db.commit()
+    campaign = advance_campaign(db, campaign, "UTC")
+    assert {l.id for l in campaign.legs} == ids
+    for match, score in ((a, (0, 1)), (b, (2, 0))):
+        match.status = "finished"
+        db.add(
+            ResultObservation(
+                match_id=match.id,
+                available_at=now_utc(),
+                source="feed",
+                status="finished",
+                home_score=score[0],
+                away_score=score[1],
+                is_demo=False,
+            )
+        )
+    db.flush()
+    campaign = advance_campaign(db, campaign, "UTC")
+    assert campaign.status == "lost"
+    assert {l.status for l in campaign.legs} == {"won", "lost"}
+    assert db.query(Settlement).count() == 2
+    assert settle_campaigns(db) == 0
+
+
+def test_stopped_campaign_can_be_restored(db):
+    a = fixture(db, "restore-a")
+    b = fixture(db, "restore-b")
+    for match in (a, b):
+        prices(db, match)
+        forecast(db, match)
+    db.commit()
+    campaign = create_campaign(db, 2.0, 2, "UTC")
+    assert campaign.status == "live"
+    stopped = stop_campaign(db, campaign.id)
+    assert stopped.status == "stopped"
+    with pytest.raises(ValueError, match="only stopped"):
+        # Force a non-restorable status.
+        stopped.status = "lost"
+        db.commit()
+        restore_campaign(db, campaign.id, "UTC")
+    stopped = db.get(type(campaign), campaign.id)
+    stopped.status = "stopped"
+    db.commit()
+    other = create_campaign(db, 2.0, 1, "UTC")
+    assert other.status == "live"
+    restored = restore_campaign(db, campaign.id, "UTC")
+    assert restored.id == campaign.id
+    assert restored.status in ("live", "open", "complete")
+    assert db.get(type(campaign), other.id).status == "stopped"
+
+
+@pytest.mark.parametrize(
+    "market,selection,h,a,expected",
+    [
+        ("1x2", "draw", 1, 1, "won"),
+        ("btts", "no", 0, 1, "won"),
+        ("goals_ou_2.5", "over", 1, 1, "lost"),
+        ("corners_ou_9.5", "over", 6, 5, "won"),
+        ("corners_home_ou_4.5", "over", 5, 3, "won"),
+        ("corners_most", "home", 6, 4, "won"),
+        ("shots_home_ou_10.5", "over", 11, 8, "won"),
+        ("shots_most", "draw", 10, 10, "won"),
+        ("saves_home_ou_3.5", "over", 4, 2, "won"),
+        ("offsides_ou_3.5", "under", 1, 1, "won"),
+        ("goal_kicks_ou_15.5", "under", 6, 8, "won"),
+        ("goals_ou_2", "over", 1, 1, None),
+    ],
+)
+def test_settlement_contract(market, selection, h, a, expected):
+    assert outcome(market, selection, h, a) == expected
+
+
+def test_expanded_count_market_labels():
+    from app.services.market_specs import market_label, parse_market
+
+    assert parse_market("saves_home_ou_3.5").family == "saves"
+    assert parse_market("corners_most").scope == "most"
+    assert market_label("saves_home_ou_3.5", "over") == "Home saves over 3.5"
+    assert market_label("corners_most", "away") == "Most corners: away"
+    assert market_label("offsides_ou_3.5", "under") == "Under 3.5 offsides"
+
+def test_strict_provider_parsing_and_missing_stats():
+    assert not names_match("Manchester United", "Manchester City")
+    assert names_match("Arsenal FC", "Arsenal")
+    assert names_match("Real Racing Club de Santander", "Racing Santander")
+    assert names_match("Deportivo Alavés", "Alaves")
+    assert not names_match("Real Madrid", "Real Sociedad")
+    values = parse_statistics(
+        [
+            {"type": "Total Shots", "value": None},
+            {"type": "Corner Kicks", "value": 0},
+            {"type": "expected_goals", "value": "1.2"},
+        ]
+    )
+    assert values == {"corners": 0.0, "xg": 1.2}
+    payload = {
+        "bookmakers": [
+            {
+                "bets": [
+                    {
+                        "name": "Goals Over/Under First Half",
+                        "values": [{"value": "Over 1.5", "odd": "2"}],
+                    },
+                    {
+                        "name": "Goals Over/Under",
+                        "values": [
+                            {"value": "Over 2.5", "odd": "2"},
+                            {"value": "Under 2.5", "odd": "nan"},
+                        ],
+                    },
+                ]
+            }
+        ]
+    }
+    assert _parse_book_bets(payload) == [("goals_ou_2.5", "over", 2.0)]
+    expanded = {
+        "bookmakers": [
+            {
+                "bets": [
+                    {
+                        "name": "Home Team Total Saves",
+                        "values": [
+                            {"value": "Over 3.5", "odd": "1.9"},
+                            {"value": "Under 3.5", "odd": "1.9"},
+                        ],
+                    },
+                    {
+                        "name": "Most Corners",
+                        "values": [
+                            {"value": "Home", "odd": "2.1"},
+                            {"value": "Away", "odd": "2.2"},
+                            {"value": "Draw", "odd": "3.4"},
+                        ],
+                    },
+                    {
+                        "name": "Total Offsides",
+                        "values": [{"value": "Over 3.5", "odd": "1.85"}],
+                    },
+                ]
+            }
+        ]
+    }
+    assert ("saves_home_ou_3.5", "over", 1.9) in _parse_book_bets(expanded)
+    assert ("corners_most", "home", 2.1) in _parse_book_bets(expanded)
+    assert ("offsides_ou_3.5", "over", 1.85) in _parse_book_bets(expanded)
+
+
+def test_metrics_no_fabricated_returns():
+    assert selection_metrics([])["roi"] is None
+    r = probability_metrics(
+        [{"p": {"yes": 0.8, "no": 0.2}, "actual": "yes", "date": "2026-01-01"}]
+    )
+    assert r["log_loss"] == pytest.approx(-math.log(0.8))
+    assert r["brier"] == pytest.approx(0.08)
+
+
+def test_unvalidated_baseline_cannot_publish_extra_markets(db):
+    from app.services.markets import refresh_extra_markets
+    from app.models import MarketSelection
+
+    history(db)
+    refresh_predictions(db, False)
+    match = db.get(Match, "future")
+    prices(db, match)
+    assert not latest_forecast(db, match.id, "1x2").evidence["validated"]
+    assert refresh_extra_markets(db) == 0
+    assert db.query(MarketSelection).filter_by(published=True).count() == 0
+
+
+def test_candidate_requires_real_historical_availability(db):
+    from app.modeling.training import train_candidate
+
+    history(db, 180, late=True)
+    with pytest.raises(ValueError, match="available|availability"):
+        train_candidate(db, "league")
+
+
+def test_train_without_odds_never_claims_market_validation(db):
+    from app.modeling.training import train_candidate, promote
+
+    history(db, 240)
+    artifact = train_candidate(db, "league")
+    assert not artifact.promoted
+    assert artifact.metrics["validated_markets"] == []
+    assert artifact.metrics["markets"]["1x2"]["n"] > 0
+    assert artifact.metrics["markets"]["1x2"]["market"]["n"] == 0
+    with pytest.raises(ValueError, match="No markets passed"):
+        promote(db, artifact.id)
+
+
+def test_walk_forward_requires_prior_observations(db):
+    from app.modeling.walk_forward import walk_forward
+
+    history(db, 240)
+    report = walk_forward(db, "league", min_train=30)
+    assert report["folds"]
+    assert report["models"]["poisson/1x2"]["model"]["n"] > 0
+    assert report["models"]["poisson/1x2"]["market"]["n"] == 0
+
+
+def test_settlement_correction_keeps_old_evidence(db):
+    from app.models import CampaignLeg
+
+    a = fixture(db, "a-match")
+    b = fixture(db, "b-match")
+    for match in (a, b):
+        prices(db, match)
+        forecast(db, match)
+    db.commit()
+    create_campaign(db, 2.0, 1, "UTC")
+    for match in (a, b):
+        db.add(
+            ResultObservation(
+                match_id=match.id,
+                available_at=now_utc(),
+                source="feed",
+                status="finished",
+                home_score=1,
+                away_score=0,
+                is_demo=False,
+            )
+        )
+    db.flush()
+    settle_campaigns(db)
+    db.commit()
+    db.add(
+        ResultObservation(
+            match_id=a.id,
+            available_at=now_utc(),
+            source="correction",
+            status="finished",
+            home_score=0,
+            away_score=1,
+            is_demo=False,
+        )
+    )
+    db.flush()
+    settle_campaigns(db)
+    assert db.query(Settlement).count() == 3
+    assert db.query(CampaignLeg).filter_by(match_id=a.id).one().status == "lost"
+
+
+def test_stats_provenance_preserves_missing_values_and_history(db):
+    from app.services.statistics_feed import store_statistics
+    from app.models import StatObservation, MatchStat
+
+    match = fixture(db)
+    mapping = db.query(ProviderFixture).filter_by(match_id=match.id).one()
+    payload = [
+        {
+            "team": {"id": 1},
+            "statistics": [
+                {"type": "Total Shots", "value": 12},
+                {"type": "Corner Kicks", "value": None},
+            ],
+        }
+    ]
+    assert store_statistics(db, mapping, payload) == 1
+    stat = db.query(StatObservation).one()
+    assert stat.values == {"shots": 12.0}
+    assert db.query(MatchStat).one().corners is None
+    assert store_statistics(db, mapping, payload) == 0
+    payload[0]["statistics"][0]["value"] = 13
+    assert store_statistics(db, mapping, payload) == 1
+    assert db.query(StatObservation).count() == 2
+
+
+def test_new_stale_provider_batch_cannot_revive_an_old_quote(db, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "odds_max_age_minutes", 30)
+    match = fixture(db)
+    assert prices(db, match)
+    assert not prices(db, match, age=60)
+
+
+def test_statistics_sync_end_to_end_with_verified_fixture(db, monkeypatch):
+    import httpx
+    from app.config import settings
+    from app.services import apifootball, statistics_feed
+    from app.models import StatObservation, IngestionAttempt
+
+    match = fixture(db, offset=-4)
+    match.status = "finished"
+    db.commit()
+    monkeypatch.setattr(settings, "api_football_key", "unit-test")
+    monkeypatch.setitem(
+        apifootball.COMPETITION_IDENTITIES, "league", ("League", "Test")
+    )
+    original = httpx.Client
+
+    def reply(request):
+        if request.url.path.endswith("/fixtures/statistics"):
+            return httpx.Response(
+                200,
+                json={
+                    "response": [
+                        {
+                            "team": {"id": 1},
+                            "statistics": [{"type": "Total Shots", "value": 12}],
+                        },
+                        {
+                            "team": {"id": 2},
+                            "statistics": [{"type": "Total Shots", "value": 8}],
+                        },
+                    ]
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "response": [
+                    {
+                        "fixture": {
+                            "id": "one",
+                            "date": match.kickoff_utc.isoformat(),
+                            "status": {"short": "FT"},
+                        },
+                        "league": {"name": "League", "country": "Test"},
+                        "teams": {
+                            "home": {"id": 1, "name": "a"},
+                            "away": {"id": 2, "name": "b"},
+                        },
+                    }
+                ]
+            },
+        )
+
+    monkeypatch.setattr(
+        statistics_feed.httpx,
+        "Client",
+        lambda **kwargs: original(transport=httpx.MockTransport(reply), **kwargs),
+    )
+    report = statistics_feed.ingest_statistics(db, 1)
+    assert report["written"] == 2
+    assert db.query(StatObservation).count() == 2
+    assert db.query(IngestionAttempt).one().outcome == "stored"
+    assert statistics_feed.ingest_statistics(db, 1)["requests"] == 0
+
+
+def test_baseline_campaigns_without_backtest_keep_quality_checks(db, monkeypatch):
+    from app.config import settings
+    from app.services.campaigns import serialize_campaign
+
+    monkeypatch.setattr(settings, "selection_require_validated_model", False)
+    for mid in ("baseline-a", "baseline-b"):
+        match = fixture(db, mid)
+        batches = prices(db, match)
+        f = forecast(db, match)
+        # A new baseline forecast, not an edit of published evidence.
+        db.expunge(f)
+        baseline = Forecast(
+            match_id=match.id, market=f.market, generated_at=now_utc(),
+            data_cutoff=now_utc(), model_version="baseline", raw=f.raw,
+            calibrated=f.calibrated, lower=f.lower, is_demo=False,
+            evidence={"validated": False, "sufficient_data": True},
+        )
+        db.add(baseline)
+        db.flush()
+        q = batches[("Bet365", "1x2")]["home"]
+        assert screen_selection(match, baseline, "home", q, batches) is None
+        assert screen_selection(match, baseline, "home", q, {}) == "stale_or_unverified_quote"
+    db.commit()
+    campaign = create_campaign(db, 2.0, 1, "UTC")
+    output = serialize_campaign(db, campaign, "UTC")
+    assert len(output.legs) == 2
+    assert all(leg.validated is False for leg in output.legs)
+    assert output.combinedOdds == pytest.approx(2.0)
+
+
+def test_latest_stored_odds_remain_eligible_without_expiry(db, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "odds_max_age_minutes", 0)
+    match = fixture(db)
+    batches = prices(db, match, age=1440)
+    assert ("Bet365", "1x2") in batches
+    f = forecast(db, match)
+    assert screen_selection(match, f, "home", batches[("Bet365", "1x2")]["home"], batches) is None
+    assert latest_batches(db, match.id, max_age_minutes=30) == {}
+    # An incomplete newest batch still cannot borrow old outcomes.
+    _store_book_odds(db, match.id, "Bet365", [("1x2", "home", 1.5)], now_utc(), match.id)
+    db.flush()
+    assert latest_batches(db, match.id) == {}
+
+
+def test_campaign_stacks_beyond_five_games_to_reach_target():
+    picks = [SlipPick(SimpleNamespace(id=str(i), kickoff_utc=now_utc()),
+                      "goals_ou_3.5", "under", "A", 1.1, 0.95) for i in range(14)]
+    selected = _choose_slip([[p] for p in picks], 3.0)
+    assert len(selected) == 12
+    assert 3 <= math.prod(p.odds for p in selected) <= 3.3
+    assert all(p.model_p >= 0.8 for p in selected)
+
+
+def test_campaign_threshold_is_per_pick_and_not_rounded_or_averaged():
+    def pick(i, p, odds):
+        return SlipPick(SimpleNamespace(id=i, kickoff_utc=now_utc()),
+                        "goals_ou_3.5", "under", "A", odds, p)
+    assert not _choose_slip([[pick("a", .69999, 1.5)], [pick("b", .99, 1.5)]], 2.2)
+    result = _choose_slip([[pick("a", .7, 1.5)], [pick("b", .7, 1.5)]], 2.2)
+    assert len(result) == 2
+    assert math.prod(p.model_p for p in result) == pytest.approx(.49)
+
+
+def test_campaign_considers_all_matches_and_alternative_goal_lines():
+    def pick(i, p, odds, market="goals_ou_3.5"):
+        return SlipPick(SimpleNamespace(id=str(i), kickoff_utc=now_utc()),
+                        market, "under", "A", odds, p)
+    groups = [[pick(i, .5, 1.5, "goals_ou_2.5"), pick(i, .95, 1.1)] for i in range(30)]
+    selected = _choose_slip(groups, 10.0)
+    assert len(selected) == 25
+    assert all(p.market == "goals_ou_3.5" for p in selected)
+    assert len({p.match.id for p in selected}) == 25
+    assert not _choose_slip(groups[:2], 3.0)

@@ -1,33 +1,52 @@
 import { Tabs } from 'expo-router';
+import { StyleSheet, View, type ColorValue } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon } from '@/src/components/ui/Icon';
 import { MatchesFilterProvider } from '@/src/store/filters';
-import { color, editorial, fontFamily, layout, space, type, zIndex } from '@/src/theme/tokens';
+import { color, editorial, fontFamily, layout, radius, space, type, zIndex } from '@/src/theme/tokens';
+
+function TabIcon({
+  name,
+  color: iconColor,
+  focused,
+}: {
+  name: 'home' | 'picks' | 'campaign' | 'account' | 'bookmark';
+  color: ColorValue;
+  focused: boolean;
+}) {
+  return (
+    <View style={[styles.iconWrap, focused && styles.iconFocused]}>
+      <Icon name={name} color={iconColor} size={layout.iconNav} />
+    </View>
+  );
+}
 
 export default function TabLayout() {
   const insets = useSafeAreaInsets();
   return (
     <MatchesFilterProvider>
       <Tabs
+        safeAreaInsets={{ bottom: 0 }}
         screenOptions={{
           headerShown: false,
+          tabBarHideOnKeyboard: true,
           tabBarActiveTintColor: color.accent.primary,
           tabBarInactiveTintColor: color.text.muted,
           tabBarLabelStyle: {
             fontFamily: fontFamily.semibold,
-            fontSize: type.label.fontSize,
-            lineHeight: type.label.lineHeight,
+            fontSize: type.caption.fontSize,
+            lineHeight: type.caption.lineHeight,
           },
-          tabBarStyle: {
-            height: editorial.navHeight + insets.bottom,
-            paddingTop: space[8],
-            paddingBottom: Math.max(insets.bottom, space[8]),
-            backgroundColor: color.bg.surface,
-            borderTopColor: color.border.subtle,
-            borderTopWidth: 1,
-            zIndex: zIndex.navigation,
-          },
+          tabBarIconStyle: styles.iconSlot,
+          tabBarItemStyle: styles.item,
+          tabBarStyle: [
+            styles.bar,
+            {
+              height: editorial.navHeight + insets.bottom,
+              paddingBottom: Math.max(insets.bottom, space[8]),
+            },
+          ],
           sceneStyle: {
             backgroundColor: color.bg.canvas,
           },
@@ -36,8 +55,8 @@ export default function TabLayout() {
           name="index"
           options={{
             title: 'Home',
-            tabBarIcon: ({ color: iconColor }) => (
-              <Icon name="home" color={iconColor} size={layout.iconNav} />
+            tabBarIcon: ({ color: iconColor, focused }) => (
+              <TabIcon name="home" color={iconColor} focused={focused} />
             ),
           }}
         />
@@ -45,8 +64,8 @@ export default function TabLayout() {
           name="matches"
           options={{
             title: 'Picks',
-            tabBarIcon: ({ color: iconColor }) => (
-              <Icon name="picks" color={iconColor} size={layout.iconNav} />
+            tabBarIcon: ({ color: iconColor, focused }) => (
+              <TabIcon name="picks" color={iconColor} focused={focused} />
             ),
           }}
         />
@@ -55,18 +74,26 @@ export default function TabLayout() {
           options={{
             title: 'Saved',
             href: null,
-            tabBarIcon: ({ color: iconColor }) => (
-              <Icon name="bookmark" color={iconColor} size={layout.iconNav} />
+            tabBarIcon: ({ color: iconColor, focused }) => (
+              <TabIcon name="bookmark" color={iconColor} focused={focused} />
             ),
           }}
         />
-        <Tabs.Screen name="campaigns" options={{ title: 'Campaigns', tabBarIcon: ({ color: iconColor }) => <Icon name="campaign" color={iconColor} size={layout.iconNav} /> }} />
+        <Tabs.Screen
+          name="campaigns"
+          options={{
+            title: 'Campaigns',
+            tabBarIcon: ({ color: iconColor, focused }) => (
+              <TabIcon name="campaign" color={iconColor} focused={focused} />
+            ),
+          }}
+        />
         <Tabs.Screen
           name="settings"
           options={{
             title: 'Account',
-            tabBarIcon: ({ color: iconColor }) => (
-              <Icon name="account" color={iconColor} size={layout.iconNav} />
+            tabBarIcon: ({ color: iconColor, focused }) => (
+              <TabIcon name="account" color={iconColor} focused={focused} />
             ),
           }}
         />
@@ -74,3 +101,35 @@ export default function TabLayout() {
     </MatchesFilterProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  bar: {
+    backgroundColor: color.bg.surface,
+    borderTopColor: color.border.subtle,
+    borderTopWidth: 1,
+    overflow: 'visible',
+    paddingTop: space[4],
+    zIndex: zIndex.navigation,
+  },
+  item: {
+    overflow: 'visible',
+    paddingTop: space[4],
+  },
+  iconSlot: {
+    height: layout.iconNav + space[8],
+    overflow: 'visible',
+    width: layout.iconNav + space[24],
+  },
+  iconWrap: {
+    alignItems: 'center',
+    borderRadius: radius.input,
+    height: layout.iconNav + space[8],
+    justifyContent: 'center',
+    minWidth: layout.iconNav + space[16],
+    overflow: 'visible',
+    paddingHorizontal: space[8],
+  },
+  iconFocused: {
+    backgroundColor: color.accent.subtle,
+  },
+});

@@ -22,6 +22,11 @@ export type Match = {
 };
 
 export type Prediction = {
+  forecastId?: number | null;
+  rawProbabilities?: Record<string, number> | null;
+  marketProbabilities?: Record<string, number> | null;
+  dataCutoff?: string | null;
+  validated?: boolean;
   matchId: string;
   probabilities: { home: number; draw: number; away: number };
   predictedOutcome: Outcome;
@@ -38,6 +43,34 @@ export type FormItem = {
   dateUtc: string;
   result: FormResult;
   score?: { for: number; against: number };
+};
+
+export type HeadToHeadMeeting = {
+  fixtureId?: string | null;
+  kickoffUtc: string;
+  competition?: string | null;
+  homeName: string;
+  awayName: string;
+  homeGoals: number;
+  awayGoals: number;
+  totalGoals: number;
+};
+
+export type HeadToHead = {
+  source?: string | null;
+  meetings: HeadToHeadMeeting[];
+  under15Hits?: number | null;
+  meetingsUsed?: number | null;
+};
+
+export type EvidenceLayers = {
+  summary?: string | null;
+  supportWeight?: number | null;
+  h2hWeight?: number | null;
+  supportSkipped?: string | null;
+  h2hSkipped?: string | null;
+  h2hConflict?: string | null;
+  baselineTip?: string | null;
 };
 
 export type StatRow = {
@@ -94,6 +127,51 @@ export type MarketSelection = {
   isDemo: boolean;
 };
 
+export type EvidenceSide = {
+  matches: number;
+  h2hMatches?: number;
+  fields?: Record<string, number>;
+};
+
+export type EvidenceCoverage = {
+  mode?: string | null;
+  cutoff?: string | null;
+  home: EvidenceSide;
+  away: EvidenceSide;
+};
+
+export type SampleProjection = {
+  id: string;
+  label: string;
+  home: number;
+  away: number;
+  sampleMatches?: number;
+};
+
+export type MarketCandidate = {
+  market: string;
+  family: string;
+  selection: string;
+  label: string;
+  probability: number;
+  quotedOdds?: number | null;
+  book?: string | null;
+  status: 'published' | 'priced' | 'withheld' | 'unpriced' | string;
+  reason?: string | null;
+  isProMarket?: boolean;
+};
+
+export type HeadlinePick = {
+  market: string;
+  family: string;
+  selection: string;
+  label: string;
+  probability: number;
+  quotedOdds?: number | null;
+  book?: string | null;
+  isProMarket?: boolean;
+};
+
 export type MatchBundle = {
   match: Match;
   prediction: Prediction | null;
@@ -104,9 +182,23 @@ export type MatchBundle = {
   awayForm: FormItem[];
   stats: StatRow[];
   markets?: MarketSelection[];
+  evidenceCoverage?: EvidenceCoverage | null;
+  sampleProjections?: SampleProjection[];
+  headToHead?: HeadToHead | null;
+  evidenceLayers?: EvidenceLayers | null;
+  candidates?: MarketCandidate[];
+  headlinePick?: HeadlinePick | null;
 };
 
 export type CampaignLeg = {
+  validated?: boolean;
+  selection?: string | null;
+  book?: string | null;
+  forecastId?: number | null;
+  quoteId?: number | null;
+  publishedAt?: string | null;
+  probabilityLower?: number | null;
+  quotedOdds?: number | null;
   dayIndex: number;
   matchId: string;
   label: string;
@@ -118,6 +210,8 @@ export type CampaignLeg = {
 };
 
 export type CampaignDay = {
+  combinedProbability?: number | null;
+  probabilityAssumption?: string;
   dayIndex: number;
   date: string;
   status: string;

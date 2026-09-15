@@ -47,7 +47,7 @@ export function formatLongDate(isoUtc: string, timeZone: string): string {
 }
 
 export function formatDateHeading(isoUtc: string, timeZone: string): string {
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat('en-GB', {
     timeZone,
     weekday: 'long',
     day: 'numeric',
@@ -69,14 +69,44 @@ export function formatRelativeDayLabel(isoUtc: string, timeZone: string): string
   }).format(new Date(isoUtc));
 }
 
+export function formatTimezoneLabel(timeZone: string, at = new Date()): string {
+  const city = timeZone === 'UTC' ? 'UTC' : (timeZone.split('/').pop() ?? timeZone).replaceAll('_', ' ');
+  const offset =
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      timeZoneName: 'shortOffset',
+    })
+      .formatToParts(at)
+      .find((part) => part.type === 'timeZoneName')?.value ?? '';
+  const normalized =
+    offset === 'GMT' || offset === 'UTC' || offset === 'GMT+0' || offset === 'UTC+0'
+      ? 'UTC+0'
+      : offset.replace(/^GMT/, 'UTC');
+  return `${city} · ${normalized}`;
+}
+
 export function formatTimestamp(isoUtc: string, timeZone: string): string {
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat('en-GB', {
     timeZone,
     day: 'numeric',
     month: 'short',
     hour: '2-digit',
     minute: '2-digit',
   }).format(new Date(isoUtc));
+}
+
+export function formatPicksDate(isoUtc: string, timeZone: string): string {
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    weekday: 'short',
+    day: 'numeric',
+    month: 'numeric',
+    year: 'numeric',
+  }).formatToParts(new Date(isoUtc));
+  const value = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? '';
+  const monthIndex = Math.max(0, Number(value('month')) - 1);
+  return `${value('weekday')}, ${value('day')} ${months[monthIndex]} ${value('year')}`;
 }
 
 export function addDaysKey(key: string, days: number): string {
@@ -87,6 +117,25 @@ export function addDaysKey(key: string, days: number): string {
 
 export function isoFromDateKey(key: string): string {
   return `${key}T12:00:00.000Z`;
+}
+
+export function formatDayMonth(isoUtc: string, timeZone: string): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    day: 'numeric',
+    month: 'short',
+  }).format(new Date(isoUtc));
+}
+
+export function formatCampaignRange(startKey: string, days: number, timeZone: string): string {
+  const start = isoFromDateKey(startKey);
+  const end = isoFromDateKey(addDaysKey(startKey, Math.max(days, 1) - 1));
+  const startMonth = new Intl.DateTimeFormat('en-GB', { timeZone, month: 'short' }).format(new Date(start));
+  const endMonth = new Intl.DateTimeFormat('en-GB', { timeZone, month: 'short' }).format(new Date(end));
+  const startDay = new Intl.DateTimeFormat('en-GB', { timeZone, day: 'numeric' }).format(new Date(start));
+  const endLabel = formatDayMonth(end, timeZone);
+  if (startMonth === endMonth) return `${startDay} – ${endLabel}`;
+  return `${formatDayMonth(start, timeZone)} – ${endLabel}`;
 }
 
 export function statusLabel(status: MatchStatus): string {

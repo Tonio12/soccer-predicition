@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models import Competition, Match, Team
 from app.services.poisson import refresh_predictions
+from app.services.evidence import observe_result
 
 STATUS_MAP = {
     "SCHEDULED": "scheduled",
@@ -36,7 +37,9 @@ COMPETITIONS = {
 COMPETITION_CODES = ",".join(COMPETITIONS.keys())
 
 
-def _upsert_team(db: Session, cache: dict[str, Team], team_id: str, name: str, crest: str | None) -> None:
+def _upsert_team(
+    db: Session, cache: dict[str, Team], team_id: str, name: str, crest: str | None
+) -> None:
     row = cache.get(team_id) or db.get(Team, team_id)
     if row:
         row.name = name
@@ -61,6 +64,9 @@ def _score(item: dict) -> tuple[int | None, int | None]:
     block = item.get("score") or {}
     full = block.get("fullTime") or {}
     regular = block.get("regularTime") or {}
+    # 1X2 and goal totals settle on regulation time, not extra time or shootouts.
+    if block.get("duration") in {"EXTRA_TIME", "PENALTY_SHOOTOUT"}:
+        return regular.get("home"), regular.get("away")
     home = full.get("home")
     away = full.get("away")
     if home is None:
@@ -70,7 +76,9 @@ def _score(item: dict) -> tuple[int | None, int | None]:
     return home, away
 
 
-def _upsert_match(db: Session, teams: dict[str, Team], item: dict, competition_id: str) -> bool:
+def _upsert_match(
+    db: Session, teams: dict[str, Team], item: dict, competition_id: str
+) -> bool:
     home = item.get("homeTeam") or {}
     away = item.get("awayTeam") or {}
     if not item.get("id") or not home.get("id") or not away.get("id"):
@@ -94,11 +102,11 @@ def _upsert_match(db: Session, teams: dict[str, Team], item: dict, competition_i
         updated_at=datetime.now(timezone.utc),
         provider="football-data",
     )
-    if home_score is not None:
+    if home_score is not None or status == "finished":
         values["home_score"] = home_score
     elif row is None:
         values["home_score"] = None
-    if away_score is not None:
+    if away_score is not None or status == "finished":
         values["away_score"] = away_score
     elif row is None:
         values["away_score"] = None
@@ -106,7 +114,10 @@ def _upsert_match(db: Session, teams: dict[str, Team], item: dict, competition_i
         for key, value in values.items():
             setattr(row, key, value)
     else:
-        db.add(Match(id=match_id, **values))
+        row = Match(id=match_id, **values)
+        db.add(row)
+    db.flush()
+    observe_result(db, row)
     return True
 
 
@@ -135,7 +146,12 @@ def _finished_between(db: Session, start: datetime, end: datetime) -> int:
     )
 
 
-def _pull_competitions(db: Session, client: httpx.Client, teams: dict[str, Team], params: dict | None = None) -> int:
+def _pull_competitions(
+    db: Session,
+    client: httpx.Client,
+    teams: dict[str, Team],
+    params: dict | None = None,
+) -> int:
     count = 0
     for code, (competition_id, name) in COMPETITIONS.items():
         _ensure_competition(db, competition_id, name)
@@ -153,7 +169,9 @@ def _pull_competitions(db: Session, client: httpx.Client, teams: dict[str, Team]
     return count
 
 
-def _finished_in_competition(db: Session, competition_id: str, start: datetime, end: datetime) -> int:
+def _finished_in_competition(
+    db: Session, competition_id: str, start: datetime, end: datetime
+) -> int:
     return (
         db.query(Match.id)
         .filter(
@@ -183,9 +201,14 @@ def ingest_history_seasons(db: Session) -> int:
         return 0
     teams: dict[str, Team] = {}
     count = 0
-    with httpx.Client(timeout=30.0, headers={"X-Auth-Token": settings.football_data_token}) as client:
+    with httpx.Client(
+        timeout=30.0, headers={"X-Auth-Token": settings.football_data_token}
+    ) as client:
         for code, (competition_id, name) in COMPETITIONS.items():
-            if code not in missing and _finished_in_competition(db, competition_id, start, end) >= 80:
+            if (
+                code not in missing
+                and _finished_in_competition(db, competition_id, start, end) >= 80
+            ):
                 continue
             _ensure_competition(db, competition_id, name)
             response = client.get(
@@ -208,7 +231,9 @@ def ingest_football_data(db: Session) -> int:
     if not settings.football_data_token:
         return 0
     teams: dict[str, Team] = {}
-    with httpx.Client(timeout=30.0, headers={"X-Auth-Token": settings.football_data_token}) as client:
+    with httpx.Client(
+        timeout=30.0, headers={"X-Auth-Token": settings.football_data_token}
+    ) as client:
         count = _pull_competitions(db, client, teams)
     count += ingest_history_seasons(db)
     db.commit()
@@ -238,8 +263,12 @@ def refresh_live_snapshot(db: Session) -> int:
         "competitions": COMPETITION_CODES,
     }
     try:
-        with httpx.Client(timeout=8.0, headers={"X-Auth-Token": settings.football_data_token}) as client:
-            response = client.get("https://api.football-data.org/v4/matches", params=params)
+        with httpx.Client(
+            timeout=8.0, headers={"X-Auth-Token": settings.football_data_token}
+        ) as client:
+            response = client.get(
+                "https://api.football-data.org/v4/matches", params=params
+            )
             if response.status_code != 200:
                 response = client.get("https://api.football-data.org/v4/matches")
             if response.status_code != 200:

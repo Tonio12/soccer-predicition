@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.services.ingest import ingest_football_data
 from app.services.phase7 import bootstrap_phase7
-from app.services.poisson import refresh_predictions
+from app.services.poisson import refresh_upcoming_predictions
 from app.services.seed import seed_if_empty
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"])
@@ -25,8 +25,8 @@ def ingest(db: Session = Depends(get_db)):
 
 @router.post("/predict")
 def predict(db: Session = Depends(get_db)):
-    count = refresh_predictions(db, is_demo=False)
-    return {"predictions": count}
+    count = refresh_upcoming_predictions(db, force=True)
+    return {"predictions": count, "dataCollection": db.info.get("match_data_collection")}
 
 
 @router.post("/phase7")

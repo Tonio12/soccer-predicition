@@ -1,24 +1,26 @@
-from sqlalchemy.orm import Session
-
 from app.services.apifootball import ingest_api_football_odds
 from app.services.campaigns import fill_campaign
-from app.services.markets import refresh_extra_markets, seed_1x2_odds
-from app.services.odds import apply_1x2_boycott, ensure_lei_uni_withheld, restore_missing_odds_predictions
+from app.services.markets import refresh_extra_markets
 from app.services.poisson import refresh_predictions
+from app.services.settlement import settle_campaigns
 
 
-def bootstrap_phase7(
-    db: Session,
-    refill_campaign: bool = False,
-    live_odds: bool = False,
-) -> dict[str, int]:
+def bootstrap_phase7(db, refill_campaign=False, live_odds=False):
+    from app.services.match_data import collect_match_data
+
+    collection = collect_match_data(db)
     captured = ingest_api_football_odds(db) if live_odds else 0
-    if live_odds:
-        refresh_predictions(db, is_demo=False)
-    restored = restore_missing_odds_predictions(db)
-    seed_1x2_odds(db)
-    boycotted = apply_1x2_boycott(db)
-    boycotted += ensure_lei_uni_withheld(db)
-    markets = refresh_extra_markets(db, is_demo=captured == 0)
-    fill_campaign(db, replace=refill_campaign)
-    return {"boycotted": boycotted, "markets": markets, "liveOdds": captured, "restored": restored}
+    predictions = refresh_predictions(db, is_demo=False)
+    settled = settle_campaigns(db)
+    markets = refresh_extra_markets(db)
+    fill_campaign(db)
+    db.commit()
+    return {
+        "dataCollection": collection,
+        "liveOdds": captured,
+        "predictions": predictions,
+        "settled": settled,
+        "markets": markets,
+        "boycotted": 0,
+        "restored": 0,
+    }

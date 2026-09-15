@@ -1,124 +1,236 @@
 import { useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { DateStrip } from '@/src/components/soccer/DateStrip';
 import { MatchCard } from '@/src/components/soccer/MatchCard';
 import { Button } from '@/src/components/ui/Button';
+import { Crest } from '@/src/components/ui/Crest';
 import { EmptyState } from '@/src/components/ui/EmptyState';
-import { ErrorState } from '@/src/components/ui/ErrorState';
 import { FilterChip } from '@/src/components/ui/FilterChip';
+import { Icon } from '@/src/components/ui/Icon';
 import { Screen } from '@/src/components/ui/Screen';
 import { SearchField } from '@/src/components/ui/SearchField';
+import { SegmentedTabs } from '@/src/components/ui/SegmentedTabs';
 import { Sheet } from '@/src/components/ui/Sheet';
 import { MatchCardSkeleton } from '@/src/components/ui/Skeleton';
 import { Text } from '@/src/components/ui/Text';
 import { COMPETITIONS } from '@/src/data/demo';
 import { addDaysKey, formatLongDate, isoFromDateKey, todayKey } from '@/src/lib/datetime';
-import { filterBundles, groupByCompetition } from '@/src/lib/filter';
-import { space } from '@/src/theme/tokens';
+import { filterBundles, rankByHeadlinePick, uniqueCompetitions } from '@/src/lib/filter';
+import { color, editorial, layout, radius, space } from '@/src/theme/tokens';
 import { useCatalog } from '@/src/store/catalog';
 import { useMatchesFilter } from '@/src/store/filters';
 import { useSaved } from '@/src/store/saved';
 import { useSettings } from '@/src/store/settings';
 import type { MatchStatus } from '@/src/types/football';
 
-const STATUSES: { id: MatchStatus; label: string }[] = [
-  { id: 'scheduled', label: 'Scheduled' },
-  { id: 'live', label: 'Live' },
-  { id: 'finished', label: 'Finished' },
-  { id: 'postponed', label: 'Postponed' },
-  { id: 'cancelled', label: 'Cancelled' },
-];
+const FIXTURE_STATUSES: MatchStatus[] = ['scheduled', 'live', 'postponed'];
+const RESULT_STATUSES: MatchStatus[] = ['finished', 'cancelled'];
 
 export default function MatchesScreen() {
-  const { bundles, loading, error, reload } = useCatalog();
+  const { bundles, loading, reload, offline } = useCatalog();
   const { timeZone } = useSettings();
   const { isSaved, toggleSaved } = useSaved();
   const filters = useMatchesFilter();
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const filtered = filterBundles(bundles, {
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(Boolean(filters.query));
+  const viewStatuses = filters.view === 'results' ? RESULT_STATUSES : FIXTURE_STATUSES;
+  const dayBundles = filterBundles(bundles, {
     dateKey: filters.dateKey,
     query: filters.query,
-    leagueIds: filters.leagueIds,
-    statuses: filters.statuses,
+    statuses: viewStatuses,
     timeZone,
   });
-  const grouped = groupByCompetition(filtered);
-  const calendarKeys = Array.from({ length: 14 }, (_, index) => addDaysKey(todayKey(timeZone), index - 1));
-  const filtersActive =
-    filters.query.length > 0 || filters.leagueIds.length > 0 || filters.statuses.length > 0;
+  const filtered = rankByHeadlinePick(
+    filters.leagueIds.length
+      ? dayBundles.filter((bundle) => filters.leagueIds.includes(bundle.match.competition.id))
+      : dayBundles,
+  );
+  // Keep global headline ranking; show a league label when the competition changes.
+  const rankedRows = filtered.map((bundle, index) => {
+    const previous = index > 0 ? filtered[index - 1] : null;
+    const showLeague =
+      !previous || previous.match.competition.id !== bundle.match.competition.id;
+    return { bundle, showLeague, isFirst: index === 0 };
+  });
+  const otherLeagues = uniqueCompetitions(dayBundles).filter(
+    (competition) => !filters.leagueIds.includes(competition.id),
+  );
+  const calendarKeys = Array.from({ length: 29 }, (_, index) => addDaysKey(todayKey(timeZone), index - 14));
+  const leagues = uniqueCompetitions(bundles).length ? uniqueCompetitions(bundles) : [...COMPETITIONS];
+  const selectedLeague = leagues.find((item) => filters.leagueIds.includes(item.id));
+  const filterCount =
+    filters.leagueIds.length + (filters.view === 'results' ? 1 : 0) + (filters.query ? 1 : 0);
+  const filtersActive = filterCount > 0 || filters.dateKey !== todayKey(timeZone);
 
   return (
-    <Screen title="Matches" scroll={false}>
-      <SearchField value={filters.query} onChangeText={filters.setQuery} />
-      <View style={styles.block}>
-        <DateStrip
-          timeZone={timeZone}
-          selectedKey={filters.dateKey}
-          onSelect={filters.setDateKey}
-          onOpenCalendar={() => setCalendarOpen(true)}
-        />
+    <Screen
+      title="Picks"
+      showDemoBanner={false}
+      showOfflineBanner
+      offlineCompact
+      onRetry={() => reload()}
+      scroll={false}
+      maxWidth={editorial.columnMax}
+      headerRight={
+        <View style={styles.headerRight}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={searchOpen ? 'Hide search' : 'Search matches'}
+            onPress={() => setSearchOpen((open) => !open)}
+            style={styles.headerIcon}>
+            <Icon name="search" color={color.text.primary} size={layout.iconNav} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={filterCount ? `Filters, ${filterCount} active` : 'Filters'}
+            onPress={() => setFiltersOpen(true)}
+            style={styles.headerIcon}>
+            <Icon name="filter" color={color.text.primary} size={layout.iconNav} />
+            {filterCount > 0 ? (
+              <View style={styles.badge}>
+                <Text variant="caption" style={styles.badgeText}>
+                  {filterCount}
+                </Text>
+              </View>
+            ) : null}
+          </Pressable>
+        </View>
+      }>
+      {searchOpen ? (
+        <View style={styles.search}>
+          <SearchField compact value={filters.query} onChangeText={filters.setQuery} />
+        </View>
+      ) : null}
+      <DateStrip
+        timeZone={timeZone}
+        selectedKey={filters.dateKey}
+        onSelect={filters.setDateKey}
+        onOpenCalendar={() => setCalendarOpen(true)}
+      />
+      <View style={styles.toolbar}>
+        <View style={styles.tabs}>
+          <SegmentedTabs
+            appearance="underline"
+            accessibilityLabel="Match view"
+            tabs={[
+              { id: 'fixtures', label: 'Fixtures' },
+              { id: 'results', label: 'Results' },
+            ]}
+            value={filters.view}
+            onChange={(id) => filters.setView(id as 'fixtures' | 'results')}
+          />
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`League filter, ${selectedLeague?.name ?? 'all leagues'}`}
+          onPress={() => setFiltersOpen(true)}
+          style={styles.league}>
+          <Text variant="label" tone="secondary" numberOfLines={1}>
+            {selectedLeague?.name ?? (filters.leagueIds.length > 1 ? `${filters.leagueIds.length} leagues` : 'All leagues')}
+          </Text>
+          <Icon name="chevronDown" color={color.text.secondary} size={layout.iconControl} />
+        </Pressable>
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-        {COMPETITIONS.map((competition) => (
-          <FilterChip
-            key={competition.id}
-            label={competition.name}
-            selected={filters.leagueIds.includes(competition.id)}
-            onPress={() => filters.toggleLeague(competition.id)}
-          />
-        ))}
-      </ScrollView>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-        {STATUSES.map((status) => (
-          <FilterChip
-            key={status.id}
-            label={status.label}
-            selected={filters.statuses.includes(status.id)}
-            onPress={() => filters.toggleStatus(status.id)}
-          />
-        ))}
-      </ScrollView>
       {loading && bundles.length === 0 ? (
         <View style={styles.list}>
           <MatchCardSkeleton />
           <MatchCardSkeleton />
         </View>
-      ) : error && bundles.length === 0 ? (
-        <ErrorState body={error} onRetry={() => reload()} />
-      ) : filtered.length === 0 ? (
+      ) : dayBundles.length === 0 ? (
         <EmptyState
-          title="No matches match these filters"
+          title={filters.view === 'results' ? 'No results for this date' : 'No fixtures for this date'}
           body={
             filters.query
-              ? `Nothing found for “${filters.query}”. Clear search or reset filters to see the demo catalog.`
-              : 'Try another date, league, or status.'
+              ? `Nothing found for “${filters.query}”. Clear search or reset filters.`
+              : 'Try another date, league, or switch between fixtures and results.'
           }
           action={filtersActive ? <Button label="Reset filters" variant="secondary" onPress={filters.reset} /> : undefined}
         />
       ) : (
-        <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
-          {error ? (
-            <ErrorState body={error} onRetry={() => reload()} />
+        <ScrollView style={styles.listGrow} contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
+          {filtered.length === 0 ? (
+            <Text variant="bodySmall" tone="secondary" style={styles.emptyLeague}>
+              No matches in this league on this date.
+            </Text>
           ) : null}
-          {grouped.map((group) => (
-            <View key={group.name} style={styles.group}>
-              <Text variant="h2">{group.name}</Text>
-              {group.bundles.map((bundle) => (
-                <MatchCard
-                  key={bundle.match.id}
-                  bundle={bundle}
-                  timeZone={timeZone}
-                  saved={isSaved(bundle.match.id)}
-                  onToggleSave={() =>
-                    toggleSaved(bundle.match.id, `${bundle.match.home.name} vs ${bundle.match.away.name}`)
-                  }
-                />
-              ))}
+          {rankedRows.map(({ bundle, showLeague, isFirst }) => (
+            <View key={bundle.match.id} style={showLeague ? styles.group : undefined}>
+              {showLeague ? (
+                <View style={styles.groupHeader}>
+                  <Text variant="h2">{bundle.match.competition.name}</Text>
+                  {filtersActive && isFirst ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Reset filters"
+                      onPress={filters.reset}
+                      style={styles.reset}>
+                      <Text variant="label" tone="accent">
+                        Reset filters
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
+              <MatchCard
+                bundle={bundle}
+                timeZone={timeZone}
+                saved={isSaved(bundle.match.id)}
+                onToggleSave={() =>
+                  toggleSaved(bundle.match.id, `${bundle.match.home.name} vs ${bundle.match.away.name}`)
+                }
+              />
             </View>
           ))}
+          {filters.leagueIds.length === 1 && otherLeagues.length ? (
+            <View style={styles.group}>
+              <Text variant="h2">Other leagues</Text>
+              {otherLeagues.map((competition) => (
+                <Pressable
+                  key={competition.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Show ${competition.name}`}
+                  onPress={() => filters.selectLeague(competition.id)}
+                  style={styles.otherLeague}>
+                  <Crest name={competition.name} size={layout.crestCard} />
+                  <Text variant="label" style={styles.flex}>
+                    {competition.name}
+                  </Text>
+                  <Icon name="chevron" color={color.text.muted} size={layout.iconControl} />
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+          {offline ? (
+            <View style={styles.cached}>
+              <Icon name="alert" color={color.text.secondary} size={layout.iconControl} />
+              <Text variant="caption" tone="secondary" style={styles.flex}>
+                Showing cached results. Reconnect for updates.
+              </Text>
+            </View>
+          ) : null}
         </ScrollView>
       )}
+      <Sheet visible={filtersOpen} title="Filters" onClose={() => setFiltersOpen(false)}>
+        <Text variant="label">League</Text>
+        <View style={styles.chips}>
+          <FilterChip
+            label="All leagues"
+            selected={filters.leagueIds.length === 0}
+            onPress={() => filters.selectLeague(null)}
+          />
+          {leagues.map((competition) => (
+            <FilterChip
+              key={competition.id}
+              label={competition.name}
+              selected={filters.leagueIds.includes(competition.id)}
+              onPress={() => filters.selectLeague(competition.id)}
+            />
+          ))}
+        </View>
+        <Button label="Done" onPress={() => setFiltersOpen(false)} />
+      </Sheet>
       <Sheet visible={calendarOpen} title="Choose a date" onClose={() => setCalendarOpen(false)}>
         <View style={styles.calendarList}>
           {calendarKeys.map((key) => (
@@ -139,21 +251,101 @@ export default function MatchesScreen() {
 }
 
 const styles = StyleSheet.create({
-  block: {
-    marginVertical: space[16],
-  },
-  chips: {
+  headerRight: {
+    flexDirection: 'row',
     gap: space[8],
+  },
+  headerIcon: {
+    alignItems: 'center',
+    borderColor: color.border.subtle,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    height: layout.touch,
+    justifyContent: 'center',
+    width: layout.touch,
+  },
+  badge: {
+    alignItems: 'center',
+    backgroundColor: color.accent.primary,
+    borderRadius: radius.pill,
+    height: space[16],
+    justifyContent: 'center',
+    minWidth: space[16],
+    paddingHorizontal: space[4],
+    position: 'absolute',
+    right: 0,
+    top: 0,
+  },
+  badgeText: {
+    color: color.accent.onPrimary,
+  },
+  search: {
     marginBottom: space[12],
-    paddingRight: space[16],
+  },
+  toolbar: {
+    alignItems: 'flex-end',
+    flexDirection: 'row',
+    gap: space[12],
+    marginBottom: space[16],
+    marginTop: space[8],
+  },
+  tabs: {
+    flex: 1,
+  },
+  league: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: space[4],
+    maxWidth: 140,
+    minHeight: layout.touch,
+  },
+  listGrow: {
+    flex: 1,
   },
   list: {
-    gap: space[16],
-    paddingBottom: space[32],
-    paddingTop: space[8],
+    paddingBottom: editorial.navHeight + space[32],
+  },
+  emptyLeague: {
+    paddingVertical: space[16],
   },
   group: {
+    marginBottom: space[16],
+  },
+  groupHeader: {
+    alignItems: 'center',
+    flexDirection: 'row',
     gap: space[12],
+    justifyContent: 'space-between',
+    marginBottom: space[4],
+  },
+  reset: {
+    minHeight: layout.touch,
+    justifyContent: 'center',
+  },
+  otherLeague: {
+    alignItems: 'center',
+    borderBottomColor: color.border.subtle,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    gap: space[12],
+    minHeight: layout.touch,
+    paddingVertical: space[12],
+  },
+  flex: {
+    flex: 1,
+  },
+  cached: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: space[8],
+    paddingVertical: space[16],
+  },
+  chips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space[8],
+    marginBottom: space[16],
+    marginTop: space[8],
   },
   calendarList: {
     gap: space[8],

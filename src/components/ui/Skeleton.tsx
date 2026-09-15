@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, View, type ViewStyle } from 'react-native';
 
-import { color, radius } from '@/src/theme/tokens';
+import { color, layout, radius, space } from '@/src/theme/tokens';
 import { useReducedMotion } from '@/src/lib/reducedMotion';
 
 type SkeletonProps = {
@@ -38,9 +38,15 @@ export function Skeleton({ width = '100%', height = 16, style }: SkeletonProps) 
 export function MatchCardSkeleton() {
   return (
     <View style={styles.card}>
-      <Skeleton width="40%" height={12} />
-      <Skeleton width="80%" height={20} style={styles.gap} />
-      <Skeleton width="60%" height={16} style={styles.gap} />
+      <View style={styles.row}>
+        <Skeleton width={layout.crestCard} height={layout.crestCard * 2 + space[8]} />
+        <View style={styles.names}>
+          <Skeleton width="70%" height={16} />
+          <Skeleton width="55%" height={16} />
+        </View>
+        <Skeleton width={space[24]} height={space[40]} />
+      </View>
+      <Skeleton width="80%" height={12} />
     </View>
   );
 }
@@ -51,14 +57,18 @@ const styles = StyleSheet.create({
     borderRadius: radius.input,
   },
   card: {
-    backgroundColor: color.bg.surface,
-    borderColor: color.border.subtle,
-    borderRadius: radius.card,
-    borderWidth: 1,
-    gap: 12,
-    padding: 16,
+    borderBottomColor: color.border.subtle,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: space[8],
+    paddingVertical: space[12],
   },
-  gap: {
-    marginTop: 8,
+  row: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: space[12],
+  },
+  names: {
+    flex: 1,
+    gap: space[8],
   },
 });

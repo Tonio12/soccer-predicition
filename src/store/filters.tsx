@@ -10,12 +10,15 @@ type FilterState = {
   query: string;
   leagueIds: string[];
   statuses: MatchStatus[];
+  view: 'fixtures' | 'results';
 };
 
 type FilterContextValue = FilterState & {
   setDateKey: (dateKey: string) => void;
   setQuery: (query: string) => void;
+  setView: (view: FilterState['view']) => void;
   toggleLeague: (id: string) => void;
+  selectLeague: (id: string | null) => void;
   toggleStatus: (status: MatchStatus) => void;
   reset: () => void;
 };
@@ -29,6 +32,7 @@ export function MatchesFilterProvider({ children }: { children: ReactNode }) {
     query: '',
     leagueIds: [],
     statuses: [],
+    view: 'fixtures',
   });
 
   const value = useMemo<FilterContextValue>(
@@ -36,12 +40,18 @@ export function MatchesFilterProvider({ children }: { children: ReactNode }) {
       ...state,
       setDateKey: (dateKey) => setState((current) => ({ ...current, dateKey })),
       setQuery: (query) => setState((current) => ({ ...current, query })),
+      setView: (view) => setState((current) => ({ ...current, view })),
       toggleLeague: (id) =>
         setState((current) => ({
           ...current,
           leagueIds: current.leagueIds.includes(id)
             ? current.leagueIds.filter((item) => item !== id)
             : [...current.leagueIds, id],
+        })),
+      selectLeague: (id) =>
+        setState((current) => ({
+          ...current,
+          leagueIds: !id || current.leagueIds.includes(id) ? [] : [id],
         })),
       toggleStatus: (status) =>
         setState((current) => ({
@@ -56,6 +66,7 @@ export function MatchesFilterProvider({ children }: { children: ReactNode }) {
           query: '',
           leagueIds: [],
           statuses: [],
+          view: 'fixtures',
         }),
     }),
     [state, timeZone],

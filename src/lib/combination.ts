@@ -9,13 +9,18 @@ export function selectionLabel(leg: StakeDoubleLeg): string {
 
 /** Validate the entire slip; silently dropping a leg would misrepresent its price. */
 export function resolveCombination(combination: StakeDouble | null, bundles: MatchBundle[]) {
-  if (!combination?.legs.length) return null;
+  if (!combination || combination.legs.length < 2) return null;
   const seen = new Set<string>();
   const legs = [];
   for (const leg of combination.legs) {
     const bundle = bundles.find((item) => item.match.id === leg.matchId);
     if (
       !bundle ||
+      bundle.withheldReason ||
+      bundle.probabilitiesInvalid ||
+      bundle.match.status === 'postponed' ||
+      bundle.match.status === 'cancelled' ||
+      leg.book !== combination.book ||
       seen.has(leg.matchId) ||
       !Number.isFinite(leg.odds) ||
       leg.odds <= 1

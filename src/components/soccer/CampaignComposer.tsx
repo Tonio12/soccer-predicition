@@ -5,6 +5,7 @@ import { createCampaign } from '@/src/api/client';
 import { Button } from '@/src/components/ui/Button';
 import { FilterChip } from '@/src/components/ui/FilterChip';
 import { Text } from '@/src/components/ui/Text';
+import { useToast } from '@/src/components/ui/Toast';
 import { color, radius, space } from '@/src/theme/tokens';
 import type { Campaign } from '@/src/types/football';
 
@@ -19,18 +20,18 @@ type CampaignComposerProps = {
 };
 
 export function CampaignComposer({ timeZone, replacing = false, plain = false, onCreated }: CampaignComposerProps) {
+  const { showToast } = useToast();
   const [target, setTarget] = useState(2);
   const [days, setDays] = useState(7);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   return (
     <View style={plain ? styles.plain : styles.card}>
       {plain ? null : <Text variant="h3">New campaign</Text>}
       <Text variant="bodySmall" tone="secondary">
         Choose a combined-odds target and how many days to run. Each day is a mixed-market combination
-        from that day’s bookmaker prices. When the local day is over, the next day’s slip unlocks from
-        the next day’s prices.
+        from that day’s bookmaker prices. Today and tomorrow stay open so the next slip can fill from
+        live prices; later days open as their dates approach.
       </Text>
       <Text variant="label">Target combined odds</Text>
       <View style={styles.chips}>
@@ -61,24 +62,18 @@ export function CampaignComposer({ timeZone, replacing = false, plain = false, o
           Starting this campaign stops the one that is currently live. Its days stay in history.
         </Text>
       ) : null}
-      {error ? (
-        <Text variant="bodySmall" tone="danger">
-          {error}
-        </Text>
-      ) : null}
       <Button
         label={`Start ${days}-day campaign · ${target.toFixed(2)}`}
         loading={busy}
         onPress={() => {
           setBusy(true);
-          setError(null);
           createCampaign({ targetOdds: target, days, timeZone })
             .then((campaign) => {
               onCreated(campaign);
               setBusy(false);
             })
             .catch(() => {
-              setError('Could not start the campaign. Try again.');
+              showToast("Couldn't start the campaign", { tone: 'error' });
               setBusy(false);
             });
         }}

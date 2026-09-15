@@ -78,6 +78,25 @@ export async function stopCampaign(id: string, timeZone = 'UTC', signal?: AbortS
   return response.json();
 }
 
+export async function restoreCampaign(
+  id: string,
+  timeZone = 'UTC',
+  signal?: AbortSignal,
+): Promise<import('@/src/types/football').Campaign> {
+  const params = new URLSearchParams({ timeZone });
+  const response = await fetch(
+    `${API_URL}/v1/campaigns/${encodeURIComponent(id)}/restore?${params.toString()}`,
+    {
+      method: 'POST',
+      signal,
+    },
+  );
+  if (!response.ok) {
+    throw new Error(`Campaign restore failed (${response.status})`);
+  }
+  return response.json();
+}
+
 export async function deleteCampaign(id: string, signal?: AbortSignal): Promise<void> {
   const response = await fetch(`${API_URL}/v1/campaigns/${encodeURIComponent(id)}`, {
     method: 'DELETE',

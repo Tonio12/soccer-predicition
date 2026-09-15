@@ -1,9 +1,9 @@
 import NetInfo from '@react-native-community/netinfo';
 import type { ReactNode } from 'react';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import { fetchCatalog } from '@/src/api/client';
-import { buildHomeDemo } from '@/src/data/homeDemo';
+import { useToast } from '@/src/components/ui/Toast';
 import { hasVisiblePick } from '@/src/lib/probabilities';
 import type { Campaign, MatchBundle, StakeDouble } from '@/src/types/football';
 import { useSettings } from '@/src/store/settings';
@@ -18,7 +18,7 @@ type CatalogContextValue = {
   offline: boolean;
   usingDemo: boolean;
   source: string;
-  reload: (forceError?: boolean) => void;
+  reload: () => void;
   getBundle: (id: string) => MatchBundle | undefined;
   upsertBundle: (bundle: MatchBundle) => void;
 };
@@ -27,6 +27,7 @@ const CatalogContext = createContext<CatalogContextValue | null>(null);
 
 export function CatalogProvider({ children }: { children: ReactNode }) {
   const { timeZone } = useSettings();
+  const { showToast } = useToast();
   const [bundles, setBundles] = useState<MatchBundle[]>([]);
   const [stakeDouble, setStakeDouble] = useState<StakeDouble | null>(null);
   const [campaign, setCampaign] = useState<Campaign | null>(null);
@@ -34,19 +35,15 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
-  const [usingDemo, setUsingDemo] = useState(true);
-  const [source, setSource] = useState('demo');
+  const [usingDemo, setUsingDemo] = useState(false);
+  const [source, setSource] = useState('live');
+  const offlineNotice = useRef(false);
+  const loadRef = useRef<() => void>(() => undefined);
 
-  const load = useCallback((forceError = false) => {
+  const load = useCallback(() => {
     const controller = new AbortController();
     setLoading(true);
     setError(null);
-
-    if (forceError) {
-      setError('Catalog failed to load. Cached matches stay visible when available.');
-      setLoading(false);
-      return controller;
-    }
 
     fetchCatalog(controller.signal, timeZone)
       .then((payload) => {
@@ -56,23 +53,25 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
         setUsingDemo(payload.usingDemo);
         setSource(payload.source);
         setLastUpdated(new Date().toISOString());
+        setError(null);
         setLoading(false);
       })
       .catch((err: unknown) => {
         if (err instanceof Error && err.name === 'AbortError') return;
-        const fallback = buildHomeDemo();
-        setBundles(fallback.bundles.filter(hasVisiblePick));
-        setStakeDouble(fallback.combination);
-        setCampaign(null);
-        setUsingDemo(true);
-        setSource('demo-fallback');
-        setError('Could not reach the prediction API. Showing labeled demo data.');
-        setLastUpdated(new Date().toISOString());
+        setError("Couldn't load the latest matches");
         setLoading(false);
+        showToast("Couldn't load the latest matches", {
+          tone: 'error',
+          action: { label: 'Retry', onPress: () => loadRef.current() },
+        });
       });
 
     return controller;
-  }, [timeZone]);
+  }, [showToast, timeZone]);
+
+  loadRef.current = () => {
+    load();
+  };
 
   useEffect(() => {
     const controller = load();
@@ -81,10 +80,19 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const sub = NetInfo.addEventListener((state) => {
-      setOffline(state.isConnected === false);
+      const isOffline = state.isConnected === false;
+      setOffline(isOffline);
+      if (isOffline && !offlineNotice.current) {
+        offlineNotice.current = true;
+        showToast("You're offline. Last loaded data stays on screen.", { tone: 'error' });
+      }
+      if (!isOffline && offlineNotice.current) {
+        offlineNotice.current = false;
+        loadRef.current();
+      }
     });
     return () => sub();
-  }, []);
+  }, [showToast]);
 
   const upsertBundle = useCallback((bundle: MatchBundle) => {
     setBundles((current) => {

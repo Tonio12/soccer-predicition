@@ -27,6 +27,7 @@ export const colorDark = {
   status: {
     info: '#80BFFF',
     warning: '#F4C46A',
+    warningSubtle: '#3A2C12',
     danger: '#FF9292',
   },
   chart: {
@@ -61,6 +62,7 @@ export const colorLight = {
   status: {
     info: '#175CA4',
     warning: '#805500',
+    warningSubtle: '#F6E9C8',
     danger: '#B42332',
   },
   chart: {
@@ -85,6 +87,7 @@ export const editorial = {
   teamBlue: '#0759CA',
   teamNavy: '#103E83',
   teamSky: '#0079BF',
+  onAccentMuted: 'rgba(255,255,255,0.18)',
 } as const;
 
 export const space = {

@@ -40,13 +40,35 @@ export function filterBundles(
   });
 }
 
-export function groupByCompetition(bundles: MatchBundle[]): Array<{ name: string; bundles: MatchBundle[] }> {
-  const map = new Map<string, MatchBundle[]>();
+export function uniqueCompetitions(bundles: MatchBundle[]): Array<{ id: string; name: string }> {
+  const map = new Map<string, { id: string; name: string }>();
   for (const bundle of bundles) {
-    const name = bundle.match.competition.name;
-    map.set(name, [...(map.get(name) ?? []), bundle]);
+    map.set(bundle.match.competition.id, bundle.match.competition);
   }
-  return [...map.entries()].map(([name, items]) => ({ name, bundles: items }));
+  return [...map.values()];
+}
+
+export function groupByCompetition(bundles: MatchBundle[]): Array<{ id: string; name: string; bundles: MatchBundle[] }> {
+  const map = new Map<string, { id: string; name: string; bundles: MatchBundle[] }>();
+  for (const bundle of bundles) {
+    const { id, name } = bundle.match.competition;
+    const current = map.get(id) ?? { id, name, bundles: [] };
+    current.bundles.push(bundle);
+    map.set(id, current);
+  }
+  return [...map.values()];
+}
+
+/** Rank fixtures by most-likely priced pick, then kickoff. */
+export function rankByHeadlinePick(bundles: MatchBundle[]): MatchBundle[] {
+  return [...bundles].sort((left, right) => {
+    const leftP = left.headlinePick?.probability;
+    const rightP = right.headlinePick?.probability;
+    const leftRank = Number.isFinite(leftP) ? (leftP as number) : -1;
+    const rightRank = Number.isFinite(rightP) ? (rightP as number) : -1;
+    if (rightRank !== leftRank) return rightRank - leftRank;
+    return left.match.kickoffUtc.localeCompare(right.match.kickoffUtc);
+  });
 }
 
 const upcomingStatus = new Set(['scheduled', 'live', 'postponed']);

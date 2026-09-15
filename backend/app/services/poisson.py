@@ -1,456 +1,468 @@
-from __future__ import annotations
+"""Serving: immutable pre-match forecasts plus a compatibility 1X2 projection."""
 
-import math
 import time
-from datetime import datetime, timedelta, timezone
-
-from sqlalchemy import and_, or_
-from sqlalchemy.orm import Session
+from datetime import timedelta
 
 from app.config import settings
-from app.models import Match, MatchStat, OddsSnapshot, Prediction, Team
+from app.modeling.core import (
+    baseline,
+    expected_counts,
+    market_probabilities,
+    score_grid,
+)
+from app.modeling.data import feature_values, match_sample, training_rows
+from app.modeling.features import features_as_of
+from app.models import Forecast, Match, ModelArtifact, Prediction
+from app.services.evidence import now_utc, observe_existing_results, utc
+from app.services.market_specs import parse_market
+from app.services.quotes import latest_batches, market_consensus
 
-MAX_GOALS = 8
-MIN_SAMPLE = 3
-PRIOR_GAMES = 5
-RECENT_LIMIT = 16
-HOME_BUMP = 1.15
-MARKET_BLEND = 0.45
-PREFERRED_BOOKS = ("Bet365", "1xBet")
 _REFRESH_SECONDS = 20 * 60
 _last_refresh = 0.0
-_context_cache: dict[tuple[str, str], list[tuple[str, str, int, int]]] = {}
 
 
-def _pmf(k: int, lam: float) -> float:
-    return math.exp(-lam) * (lam**k) / math.factorial(k)
+def poisson_1x2(lambda_home, lambda_away):
+    p = market_probabilities(score_grid(lambda_home, lambda_away), "1x2")
+    return p["home"], p["draw"], p["away"]
 
 
-def poisson_1x2(lambda_home: float, lambda_away: float) -> tuple[float, float, float]:
-    home = draw = away = 0.0
-    for h in range(MAX_GOALS + 1):
-        ph = _pmf(h, lambda_home)
-        for a in range(MAX_GOALS + 1):
-            p = ph * _pmf(a, lambda_away)
-            if h > a:
-                home += p
-            elif h == a:
-                draw += p
-            else:
-                away += p
-    total = home + draw + away
-    if total <= 0:
-        return (1 / 3, 1 / 3, 1 / 3)
-    return home / total, draw / total, away / total
+def p_btts_yes(lambda_home, lambda_away):
+    return market_probabilities(score_grid(lambda_home, lambda_away), "btts")["yes"]
 
 
-def p_btts_yes(lambda_home: float, lambda_away: float) -> float:
-    return (1 - _pmf(0, lambda_home)) * (1 - _pmf(0, lambda_away))
-
-
-def p_over_goals(lambda_home: float, lambda_away: float, line: float) -> float:
-    over = total = 0.0
-    for h in range(MAX_GOALS + 1):
-        ph = _pmf(h, lambda_home)
-        for a in range(MAX_GOALS + 1):
-            p = ph * _pmf(a, lambda_away)
-            total += p
-            if h + a > line:
-                over += p
-    return over / total if total else 0.5
-
-
-def _finished_in_competition(db: Session, competition_id: str, before: datetime) -> list[tuple[str, str, int, int]]:
-    key = (competition_id, before.date().isoformat())
-    cached = _context_cache.get(key)
-    if cached is not None:
-        return cached
-    rows = (
-        db.query(Match.home_team_id, Match.away_team_id, Match.home_score, Match.away_score)
-        .filter(
-            Match.status == "finished",
-            Match.kickoff_utc < before,
-            Match.competition_id == competition_id,
-            Match.home_score.is_not(None),
-            Match.away_score.is_not(None),
-        )
-        .order_by(Match.kickoff_utc.desc())
-        .all()
+def p_over_goals(lambda_home, lambda_away, line):
+    probabilities = market_probabilities(
+        score_grid(lambda_home, lambda_away), f"goals_ou_{line:g}"
     )
-    packed = [(home_id, away_id, home or 0, away or 0) for home_id, away_id, home, away in rows]
-    if len(_context_cache) > 48:
-        _context_cache.clear()
-    _context_cache[key] = packed
-    return packed
+    if probabilities is None:
+        raise ValueError("Unsupported goal line")
+    return probabilities["over"]
 
 
-def _side_pairs(
-    rows: list[tuple[str, str, int, int]],
-    team_id: str,
-    is_home: bool,
-    limit: int = RECENT_LIMIT,
-) -> list[tuple[int, int]]:
-    pairs: list[tuple[int, int]] = []
-    for home_id, away_id, home_score, away_score in rows:
-        if is_home and home_id == team_id:
-            pairs.append((home_score, away_score))
-        elif not is_home and away_id == team_id:
-            pairs.append((away_score, home_score))
-        if len(pairs) >= limit:
-            break
-    return pairs
-
-
-def _team_side_pairs(db: Session, team_id: str, before: datetime, is_home: bool) -> list[tuple[int, int]]:
-    column = Match.home_team_id if is_home else Match.away_team_id
-    rows = (
-        db.query(Match.home_team_id, Match.away_team_id, Match.home_score, Match.away_score)
-        .filter(
-            Match.status == "finished",
-            Match.kickoff_utc < before,
-            column == team_id,
-            Match.home_score.is_not(None),
-            Match.away_score.is_not(None),
-        )
-        .order_by(Match.kickoff_utc.desc())
-        .limit(RECENT_LIMIT)
-        .all()
-    )
-    packed = [(home_id, away_id, home or 0, away or 0) for home_id, away_id, home, away in rows]
-    return _side_pairs(packed, team_id, is_home)
-
-
-def _weighted_rate(pairs: list[tuple[int, int]], scored: bool) -> tuple[float, int]:
-    if not pairs:
-        return 0.0, 0
-    simple = sum((goals_for if scored else goals_against) for goals_for, goals_against in pairs) / len(pairs)
-    acc = 0.0
-    weight_sum = 0.0
-    for index, (goals_for, goals_against) in enumerate(pairs):
-        weight = 0.90**index
-        acc += (goals_for if scored else goals_against) * weight
-        weight_sum += weight
-    recency = acc / weight_sum
-    return 0.8 * simple + 0.2 * recency, len(pairs)
-
-
-def _shrink(rate: float, sample: int, league: float) -> float:
-    prior = 3 if sample >= 12 else PRIOR_GAMES + 1
-    if sample <= 0:
-        return league
-    return (rate * sample + league * prior) / (sample + prior)
-
-
-def _league_means(rows: list[tuple[str, str, int, int]]) -> tuple[float, float]:
-    if not rows:
-        return 1.45, 1.15
-    home = sum(item[2] for item in rows) / len(rows)
-    away = sum(item[3] for item in rows) / len(rows)
-    return max(home, 0.6), max(away, 0.5)
-
-
-def _team_rates(db: Session, before: datetime, competition_id: str) -> dict[str, dict[str, float]]:
-    rows = _finished_in_competition(db, competition_id, before)
-    lg_home, lg_away = _league_means(rows)
-    team_ids = {row[0] for row in rows} | {row[1] for row in rows}
-    rates: dict[str, dict[str, float]] = {}
-    for team_id in team_ids:
-        home_pairs = _side_pairs(rows, team_id, True)
-        away_pairs = _side_pairs(rows, team_id, False)
-        if len(home_pairs) < MIN_SAMPLE:
-            home_pairs = _team_side_pairs(db, team_id, before, True)
-        if len(away_pairs) < MIN_SAMPLE:
-            away_pairs = _team_side_pairs(db, team_id, before, False)
-        home_gf, home_n = _weighted_rate(home_pairs, True)
-        home_ga, _ = _weighted_rate(home_pairs, False)
-        away_gf, away_n = _weighted_rate(away_pairs, True)
-        away_ga, _ = _weighted_rate(away_pairs, False)
-        rates[team_id] = {
-            "home_gf": _shrink(home_gf, home_n, lg_home),
-            "home_ga": _shrink(home_ga, home_n, lg_away),
-            "away_gf": _shrink(away_gf, away_n, lg_away),
-            "away_ga": _shrink(away_ga, away_n, lg_home),
-            "sample": float(home_n + away_n),
-            "lg_home": lg_home,
-            "lg_away": lg_away,
-        }
-    return rates
-
-
-def _implied_1x2(db: Session, match_id: str) -> dict[str, float] | None:
-    rows = (
-        db.query(OddsSnapshot)
-        .filter(OddsSnapshot.match_id == match_id, OddsSnapshot.market == "1x2")
-        .all()
-    )
-    by_book: dict[str, dict[str, float]] = {}
-    for row in rows:
-        if row.book in {"sharp", "retail_a", "retail_b"}:
-            continue
-        by_book.setdefault(row.book, {})[row.selection] = row.odds
-    selections = None
-    for book in PREFERRED_BOOKS:
-        if {"home", "draw", "away"} <= (by_book.get(book) or {}).keys():
-            selections = by_book[book]
-            break
-    if not selections:
-        for values in by_book.values():
-            if {"home", "draw", "away"} <= values.keys():
-                selections = values
-                break
-    if not selections:
+def _promoted_artifact(db, match, family, at, demo):
+    if demo:
         return None
-    inverse = {key: 1.0 / selections[key] for key in ("home", "draw", "away")}
-    total = sum(inverse.values())
-    return {key: inverse[key] / total for key in inverse}
-
-
-def _blend(model: tuple[float, float, float], implied: dict[str, float] | None) -> tuple[float, float, float]:
-    if not implied:
-        return model
-    blended = [
-        (1 - MARKET_BLEND) * model[0] + MARKET_BLEND * implied["home"],
-        (1 - MARKET_BLEND) * model[1] + MARKET_BLEND * implied["draw"],
-        (1 - MARKET_BLEND) * model[2] + MARKET_BLEND * implied["away"],
-    ]
-    total = sum(blended)
-    return blended[0] / total, blended[1] / total, blended[2] / total
-
-
-def expected_goals(db: Session, match: Match) -> tuple[float, float] | None:
-    rates = _team_rates(db, match.kickoff_utc, match.competition_id)
-    home = rates.get(match.home_team_id)
-    away = rates.get(match.away_team_id)
-    if not home or not away:
-        return None
-    if home["sample"] < MIN_SAMPLE or away["sample"] < MIN_SAMPLE:
-        return None
-    lg_avg = max((home["lg_home"] + away["lg_away"]) / 2, 0.6)
-    lambda_home = max(0.25, home["home_gf"] * away["away_ga"] / lg_avg) * HOME_BUMP
-    lambda_away = max(0.25, away["away_gf"] * home["home_ga"] / lg_avg)
-    return lambda_home, lambda_away
-
-
-def _form_text(db: Session, team_id: str, before: datetime, competition_id: str | None = None) -> str:
-    query = (
-        db.query(Match)
-        .filter(Match.status == "finished", Match.kickoff_utc < before)
-        .filter((Match.home_team_id == team_id) | (Match.away_team_id == team_id))
-    )
-    if competition_id:
-        query = query.filter(Match.competition_id == competition_id)
-    rows = query.order_by(Match.kickoff_utc.desc()).limit(5).all()
-    letters = []
-    for match in reversed(rows):
-        if match.home_score is None or match.away_score is None:
-            continue
-        if match.home_team_id == team_id:
-            gf, ga = match.home_score, match.away_score
-        else:
-            gf, ga = match.away_score, match.home_score
-        letters.append("W" if gf > ga else "D" if gf == ga else "L")
-    return "".join(letters) if letters else "unavailable"
-
-
-def _corners_lambda(db: Session, match: Match) -> float | None:
-    rows = (
-        db.query(MatchStat)
-        .join(Match, Match.id == MatchStat.match_id)
-        .filter(Match.kickoff_utc < match.kickoff_utc, Match.status == "finished")
-        .filter(
-            (MatchStat.team_id == match.home_team_id) | (MatchStat.team_id == match.away_team_id)
-        )
-        .all()
-    )
-    home_vals = [row.corners for row in rows if row.team_id == match.home_team_id and row.corners is not None]
-    away_vals = [row.corners for row in rows if row.team_id == match.away_team_id and row.corners is not None]
-    if len(home_vals) < 3 or len(away_vals) < 3:
-        return None
-    return (sum(home_vals[-5:]) / min(5, len(home_vals))) + (sum(away_vals[-5:]) / min(5, len(away_vals)))
-
-
-def market_model_p(db: Session, match: Match, market: str, selection: str) -> float | None:
-    if market == "1x2":
-        prediction = match.prediction
-        if not prediction:
-            return None
-        return {"home": prediction.home, "draw": prediction.draw, "away": prediction.away}.get(selection)
-    lambdas = expected_goals(db, match)
-    if not lambdas:
-        return None
-    lambda_home, lambda_away = lambdas
-    if market == "btts":
-        yes = p_btts_yes(lambda_home, lambda_away)
-        if selection == "yes":
-            return yes
-        if selection == "no":
-            return 1 - yes
-        return None
-    if market.startswith("goals_ou_"):
-        try:
-            line = float(market.rsplit("_", 1)[-1])
-        except ValueError:
-            return None
-        over = p_over_goals(lambda_home, lambda_away, line)
-        if selection == "over":
-            return over
-        if selection == "under":
-            return 1 - over
-        return None
-    if market.startswith("corners_ou_"):
-        try:
-            line = float(market.rsplit("_", 1)[-1])
-        except ValueError:
-            return None
-        lam = _corners_lambda(db, match)
-        if lam is None:
-            return None
-        limit = int(line)
-        under_eq = sum(_pmf(k, lam) for k in range(limit + 1))
-        over = max(0.05, min(0.95, 1 - under_eq))
-        if selection == "over":
-            return over
-        if selection == "under":
-            return 1 - over
-        return None
-    return None
-
-
-def predict_match(db: Session, match: Match, is_demo: bool) -> Prediction | None:
-    if match.status in {"cancelled"}:
-        return None
-    rates = _team_rates(db, match.kickoff_utc, match.competition_id)
-    home = rates.get(match.home_team_id)
-    away = rates.get(match.away_team_id)
-    if not home or not away:
-        return None
-    if home["sample"] < MIN_SAMPLE or away["sample"] < MIN_SAMPLE:
-        return None
-
-    lg_avg = max((home["lg_home"] + away["lg_away"]) / 2, 0.6)
-    lambda_home = max(0.25, home["home_gf"] * away["away_ga"] / lg_avg) * HOME_BUMP
-    lambda_away = max(0.25, away["away_gf"] * home["home_ga"] / lg_avg)
-    p_home, p_draw, p_away = poisson_1x2(lambda_home, lambda_away)
-    implied = None if is_demo else _implied_1x2(db, match.id)
-    if implied:
-        p_home, p_draw, p_away = _blend((p_home, p_draw, p_away), implied)
-    predicted = max(
-        (("home", p_home), ("draw", p_draw), ("away", p_away)),
-        key=lambda item: item[1],
-    )[0]
-
-    home_team = db.get(Team, match.home_team_id)
-    away_team = db.get(Team, match.away_team_id)
-    source = "Local bootstrap sample" if is_demo else "Same-league finished matches plus bookmaker 1X2"
-    factors = [
-        {
-            "label": "Home scoring rate",
-            "explanation": (
-                f"{home_team.name if home_team else 'Home'} recent home scoring {home['home_gf']:.2f} "
-                f"goals, shrunk toward this competition mean ({home['lg_home']:.2f})."
-            ),
-            "source": source,
-        },
-        {
-            "label": "Away scoring rate",
-            "explanation": (
-                f"{away_team.name if away_team else 'Away'} recent away scoring {away['away_gf']:.2f} "
-                f"goals, shrunk toward this competition mean ({away['lg_away']:.2f})."
-            ),
-            "source": source,
-        },
-        {
-            "label": "Expected goals",
-            "explanation": (
-                f"Projected {lambda_home:.2f}–{lambda_away:.2f} (home–away) from last {RECENT_LIMIT} "
-                f"league matches per side."
-            ),
-            "source": source,
-        },
-        {
-            "label": "Bookmaker 1X2",
-            "explanation": (
-                "Poisson 1X2 is mixed with Bet365/1xBet implied probabilities when those prices exist, "
-                "so short-priced favorites are not stuck near 50%."
-                if implied
-                else "No Bet365/1xBet 1X2 snapshot yet; this is league Poisson only."
-            ),
-            "source": source,
-        },
-        {
-            "label": "Recent form",
-            "explanation": (
-                f"Last five completed league results before kickoff: "
-                f"{home_team.name if home_team else 'Home'} {_form_text(db, match.home_team_id, match.kickoff_utc, match.competition_id)}, "
-                f"{away_team.name if away_team else 'Away'} {_form_text(db, match.away_team_id, match.kickoff_utc, match.competition_id)}."
-            ),
-            "source": source,
-        },
-    ]
-
-    return Prediction(
-        match_id=match.id,
-        home=round(p_home, 6),
-        draw=round(p_draw, 6),
-        away=round(p_away, 6),
-        predicted_outcome=predicted,
-        generated_at=datetime.now(timezone.utc),
-        model_version=settings.model_version,
-        is_demo=is_demo,
-        factors=factors,
-    )
-
-
-def _upcoming_matches(db: Session, full: bool) -> list[Match]:
-    query = db.query(Match).filter(Match.status.in_(["scheduled", "live", "postponed", "finished"]))
-    if full:
-        return query.all()
-    now = datetime.now(timezone.utc)
     return (
-        query.filter(
-            or_(
-                Match.status.in_(["scheduled", "live", "postponed"]),
-                and_(Match.status == "finished", Match.kickoff_utc >= now - timedelta(days=2)),
-            )
+        db.query(ModelArtifact)
+        .filter(
+            ModelArtifact.competition_id == match.competition_id,
+            ModelArtifact.family == family,
+            ModelArtifact.promoted.is_(True),
+            ModelArtifact.trained_at <= at,
+            ModelArtifact.data_cutoff < at,
         )
-        .filter(Match.kickoff_utc >= now - timedelta(days=2))
-        .filter(Match.kickoff_utc <= now + timedelta(days=14))
-        .all()
+        .order_by(ModelArtifact.trained_at.desc())
+        .first()
     )
 
 
-def refresh_predictions(db: Session, is_demo: bool, full: bool = False) -> int:
+def _context(db, match, family, at, demo):
+    """Competition archive for research tooling; live forecasts use match_sample."""
+    key = (match.competition_id, family, at.isoformat(), demo)
+    cache = db.info.setdefault("model_context", {})
+    if key not in cache:
+        rows = training_rows(db, at, match.competition_id, family, demo)
+        cache[key] = rows, _promoted_artifact(db, match, family, at, demo)
+    return cache[key]
+
+
+def _serving_sample(db, match, family, at, demo):
+    key = (match.id, family, at.isoformat(), demo, "fixture_sample")
+    cache = db.info.setdefault("fixture_samples", {})
+    if key not in cache:
+        cache[key] = match_sample(db, match, at, family, demo=demo)
+    return cache[key]
+
+
+def rich_context(db, match, at):
+    from app.modeling.team_context import load_history, snapshot
+
+    cache = db.info.setdefault("rich_context", {})
+    key = at.isoformat()
+    if cache.get("at") != key:
+        cache.clear()
+        cache.update(at=key, history=load_history(db, at), matches={})
+    if match.id not in cache["matches"]:
+        cache["matches"][match.id] = snapshot(cache["history"], match, at)
+    return cache["matches"][match.id]
+
+
+def expected_goals(db, match, as_of=None):
+    at = utc(as_of or now_utc())
+    demo = match.provider == "bootstrap"
+    sample = _serving_sample(db, match, "goals", at, demo)
+    rows = sample["rows"]
+    artifact = _promoted_artifact(db, match, "goals", at, demo)
+    if artifact and artifact.parameters.get("kind") == "multi_stat_count_v1":
+        from app.modeling.rich_counts import predict
+
+        return predict(artifact.parameters, rich_context(db, match, at)["features"])
+    if artifact:
+        return expected_counts(
+            artifact.parameters,
+            match.home_team_id,
+            match.away_team_id,
+            feature_values(
+                rows, match.home_team_id, match.away_team_id, match.kickoff_utc, at
+            ),
+        )
+    return baseline(
+        rows,
+        at,
+        match.home_team_id,
+        match.away_team_id,
+        settings.prediction_half_life_days,
+    )
+
+
+def calibrated_probabilities(raw, market, calibration):
+    if not calibration:
+        return dict(raw)
+    alpha = calibration.get("market_weight", 0.0) if market else 0.0
+    temperature = calibration.get("temperature", 1.0)
+    mixed = {
+        k: (1 - alpha) * v + alpha * market[k] if market else v for k, v in raw.items()
+    }
+    values = {k: max(v, 1e-12) ** (1 / temperature) for k, v in mixed.items()}
+    total = sum(values.values())
+    return {k: v / total for k, v in values.items()}
+
+
+def make_forecast(db, match, market, at, batches=None):
+    at = utc(at)
+    if match.status != "scheduled" or utc(match.kickoff_utc) <= at:
+        return None
+    spec = parse_market(market)
+    if not spec:
+        return None
+    family = "goals" if spec.family in ("1x2", "btts", "goals") else spec.family
+    demo = match.provider == "bootstrap"
+    sample = _serving_sample(db, match, family, at, demo)
+    rows = sample["rows"]
+    artifact = _promoted_artifact(db, match, family, at, demo)
+    # Live product counts only this fixture's team sample, never the league archive.
+    if family == "goals":
+        counts = [
+            sample["coverage"]["home"]["matches"],
+            sample["coverage"]["away"]["matches"],
+        ]
+    else:
+        counts = [
+            sample["coverage"][side]["fields"].get(family, 0)
+            for side in ("home", "away")
+        ]
+    if not rows:
+        return None
+    sufficient = min(counts) >= settings.prediction_min_team_matches
+    rich = bool(artifact and artifact.parameters.get("kind") == "multi_stat_count_v1")
+    features = (
+        rich_context(db, match, at)["features"]
+        if rich
+        else features_as_of(db, rows, match, at)
+    )
+    if artifact and any(
+        key not in features for key in artifact.parameters.get("coefficients", {})
+    ):
+        return None
+    try:
+        if rich:
+            from app.modeling.rich_counts import predict, distribution
+
+            lh, la = predict(artifact.parameters, features)
+            raw = market_probabilities(
+                distribution(artifact.parameters, features), market
+            )
+        elif artifact:
+            lh, la = expected_counts(
+                artifact.parameters, match.home_team_id, match.away_team_id, features
+            )
+            rho = artifact.parameters.get("rho", 0.0)
+            alpha = artifact.parameters.get("alpha", 0.0)
+        else:
+            lh, la = baseline(
+                rows,
+                at,
+                match.home_team_id,
+                match.away_team_id,
+                settings.prediction_half_life_days,
+            )
+            rho = alpha = 0.0
+        if not rich:
+            raw = market_probabilities(score_grid(lh, la, rho, alpha), market)
+    except (ValueError, OverflowError):
+        return None
+    batches = batches if batches is not None else latest_batches(db, match.id, at)
+    implied = market_consensus(batches, market)
+    calibration = (
+        artifact.parameters.get("calibrations", {}).get(market) if artifact else None
+    )
+    probabilities = calibrated_probabilities(raw, implied, calibration)
+    from app.services.evidence_layers import apply_evidence_layers
+
+    probabilities, layers = apply_evidence_layers(
+        db,
+        match,
+        market,
+        probabilities,
+        at,
+        demo=demo,
+        sufficient_data=sufficient,
+    )
+    h2h_evidence = layers.get("h2h") if layers.get("h2h", {}).get("applied") else None
+    validated = bool(
+        artifact and market in artifact.metrics.get("validated_markets", [])
+    )
+    # Empirical calibration-bin lower bounds are held-out evidence, not outcome certainty.
+    lower = {}
+    for selection, p in probabilities.items():
+        bounds = (calibration or {}).get("lower_bins", {}).get(selection, {})
+        bound = bounds.get(str(min(9, int(p * 10))))
+        lower[selection] = (
+            min(p, float(bound))
+            if bound is not None
+            else max(0.0, p - settings.selection_probability_buffer)
+        )
+    conflict_selection = (layers.get("gates") or {}).get("h2hConflictSelection")
+    forecast = Forecast(
+        match_id=match.id,
+        market=market,
+        generated_at=at,
+        data_cutoff=at,
+        model_version=settings.model_version if artifact is None else artifact.id,
+        artifact_id=artifact.id if artifact else None,
+        raw=raw,
+        market_probabilities=implied,
+        calibrated=probabilities,
+        lower=lower,
+        is_demo=demo,
+        evidence={
+            "validated": validated,
+            "kickoff_utc": utc(match.kickoff_utc).isoformat(),
+            "home_team_id": match.home_team_id,
+            "away_team_id": match.away_team_id,
+            "competition_id": match.competition_id,
+            "sufficient_data": sufficient,
+            "team_samples": counts,
+            "training_matches": len(rows),
+            "training_observation_ids": [i for r in rows for i in r["observation_ids"]],
+            "context_observation_ids": [i for r in rows for i in r["observation_ids"]],
+            "sample_match_ids": sample["match_ids"],
+            "selection_policy": {
+                "min_ev": settings.selection_min_ev,
+                "probability_buffer": settings.selection_probability_buffer,
+                "min_team_matches": settings.prediction_min_team_matches,
+                "odds_max_age_minutes": settings.odds_max_age_minutes,
+                "require_validation": settings.selection_require_validated_model,
+            },
+            "quote_ids": [
+                q.id
+                for (_, m), quotes in batches.items()
+                if m == market
+                for q in quotes.values()
+            ],
+            "expected_home": lh,
+            "expected_away": la,
+            "family": family,
+            "features": {key: features.get(key) for key in artifact.parameters["names"]}
+            if rich
+            else features,
+            "feature_coverage": sample["coverage"],
+            "coverage_mode": sample["mode"],
+            "evaluation_mode": artifact.metrics.get("evaluation_mode", "prospective")
+            if artifact
+            else "baseline",
+            "uncertainty_method": "held_out_bin_wilson_or_policy_buffer",
+            "distribution": "baseline_poisson"
+            if not artifact
+            else artifact.parameters["kind"],
+            "layers": layers,
+            "head_to_head": h2h_evidence,
+            "h2h_conflict_selection": conflict_selection,
+        },
+    )
+    return forecast
+
+
+def _coverage_copy(evidence):
+    coverage = evidence.get("feature_coverage") or {}
+    samples = evidence.get("team_samples") or [0, 0]
+
+    def side(block, fallback):
+        if not block:
+            return f"{fallback} recent matches"
+        fields = block.get("fields") or {}
+        return (
+            f"{block.get('matches', fallback)} recent matches · "
+            f"shots {fields.get('shots', 0)} · corners {fields.get('corners', 0)}"
+        )
+
+    home = side(coverage.get("home"), samples[0] if len(samples) > 0 else 0)
+    away = side(coverage.get("away"), samples[1] if len(samples) > 1 else 0)
+    return (
+        f"Home: {home}; away: {away}. From this fixture's team sample. "
+        "Missing fields stay missing."
+    )
+
+
+def _projection(forecast):
+    p = forecast.calibrated
+    e = forecast.evidence
+    return Prediction(
+        match_id=forecast.match_id,
+        home=p["home"],
+        draw=p["draw"],
+        away=p["away"],
+        predicted_outcome=max(p, key=p.get),
+        generated_at=forecast.generated_at,
+        model_version=forecast.model_version,
+        is_demo=forecast.is_demo,
+        factors=[
+            {
+                "label": "Expected goals",
+                "explanation": (
+                    f"{e['expected_home']:.2f} home · {e['expected_away']:.2f} away, "
+                    f"from this fixture's {e['training_matches']}-match team sample."
+                ),
+                "source": "Demo sample"
+                if forecast.is_demo
+                else "Recent team results for this fixture",
+            },
+            {
+                "label": "Model status",
+                "explanation": "Chronologically validated model."
+                if e["validated"]
+                else (
+                    "Multi-stat model; evaluated on reconstructed history, not prospectively validated."
+                    if e.get("evaluation_mode") == "reconstructed_4h_lag"
+                    else "Baseline from this fixture's recent team sample. Not a historical accuracy claim."
+                ),
+            },
+            {
+                "label": "Evidence layers",
+                "explanation": _layers_copy(e.get("layers")),
+            },
+            {
+                "label": "Data coverage",
+                "explanation": _coverage_copy(e),
+            },
+        ],
+    )
+
+
+def _layers_copy(layers):
+    if not isinstance(layers, dict):
+        return "Baseline probabilities only; supporting stats and H2H were not applied."
+    support = layers.get("support") or {}
+    h2h = layers.get("h2h") or {}
+    parts = []
+    if support.get("applied"):
+        parts.append(f"support weight {support.get('weight', 0):g}")
+    elif support.get("skipped"):
+        parts.append(f"support skipped ({support['skipped']})")
+    if h2h.get("applied"):
+        parts.append(f"H2H weight {h2h.get('weight', 0):g}")
+    elif h2h.get("skipped"):
+        parts.append(f"H2H skipped ({h2h['skipped']})")
+    conflict = (layers.get("gates") or {}).get("h2hConflictSelection")
+    if conflict:
+        parts.append(f"conflict tip capped/withheld ({conflict})")
+    return " · ".join(parts) if parts else "Baseline only."
+
+
+def predict_match(db, match, is_demo=False):
+    forecast = make_forecast(db, match, "1x2", now_utc())
+    return _projection(forecast) if forecast else None
+
+
+def latest_forecast(db, match_id, market, as_of=None):
+    at = as_of or now_utc()
+    return (
+        db.query(Forecast)
+        .filter(
+            Forecast.match_id == match_id,
+            Forecast.market == market,
+            Forecast.generated_at <= at,
+        )
+        .order_by(Forecast.generated_at.desc(), Forecast.id.desc())
+        .first()
+    )
+
+
+def market_model_p(db, match, market, selection):
+    forecast = latest_forecast(db, match.id, market)
+    return forecast.calibrated.get(selection) if forecast else None
+
+
+def refresh_predictions(db, is_demo=False, full=False, match_ids=None):
     global _last_refresh
-    _context_cache.clear()
+    at = now_utc()
+    db.info["model_context"] = {}
+    db.info["fixture_samples"] = {}
+    observe_existing_results(db)
     count = 0
-    for match in _upcoming_matches(db, full=full):
-        prediction = predict_match(db, match, is_demo=is_demo)
-        existing = db.get(Prediction, match.id)
-        if existing:
-            db.delete(existing)
-            db.flush()
-        if prediction:
-            db.add(prediction)
+    matches = (
+        db.query(Match)
+        .filter(
+            Match.status == "scheduled",
+            Match.kickoff_utc > at,
+            Match.kickoff_utc <= at + timedelta(days=14),
+        )
+        .all()
+    )
+    if match_ids is not None:
+        matches = [match for match in matches if match.id in match_ids]
+    for match in matches:
+        batches = latest_batches(db, match.id, at)
+        markets = {"1x2"} | {market for _, market in batches}
+        for market in sorted(markets):
+            forecast = make_forecast(db, match, market, at, batches)
+            if not forecast:
+                continue
+            db.add(forecast)
+            if market == "1x2":
+                projection = _projection(forecast)
+                current = db.get(Prediction, match.id)
+                if current:
+                    for field in (
+                        "home",
+                        "draw",
+                        "away",
+                        "predicted_outcome",
+                        "generated_at",
+                        "model_version",
+                        "is_demo",
+                        "factors",
+                    ):
+                        setattr(current, field, getattr(projection, field))
+                else:
+                    db.add(projection)
             count += 1
     db.commit()
-    _last_refresh = time.monotonic()
+    if match_ids is None:
+        _last_refresh = time.monotonic()
     return count
 
 
-def _predictions_stale(db: Session) -> bool:
-    row = (
-        db.query(Prediction.model_version)
-        .join(Match, Match.id == Prediction.match_id)
-        .filter(Match.status.in_(["scheduled", "live"]))
-        .first()
+def refresh_upcoming_predictions(db, is_demo=False, force=False, match_ids=None):
+    from app.services.apifootball import ingest_api_football_odds
+    from app.services.match_data import (
+        collect_match_data,
+        recent_attempt,
+        record_attempt,
     )
-    return row is None or row[0] != settings.model_version
 
-
-def refresh_upcoming_predictions(db: Session, is_demo: bool = False, force: bool = False) -> int:
-    global _last_refresh
-    now = time.monotonic()
-    stale = _predictions_stale(db)
-    if not force and not stale and now - _last_refresh < _REFRESH_SECONDS:
-        return 0
-    return refresh_predictions(db, is_demo=is_demo, full=False)
+    if not force:
+        if match_ids is None and time.monotonic() - _last_refresh < _REFRESH_SECONDS:
+            return 0
+        if match_ids is not None and all(
+            recent_attempt(db, "match-refresh:" + mid, _REFRESH_SECONDS / 3600)
+            for mid in match_ids
+        ):
+            return 0
+    collect_match_data(db, match_ids)
+    ingest_api_football_odds(db, force=bool(match_ids), match_ids=match_ids)
+    count = refresh_predictions(db, is_demo, match_ids=match_ids)
+    for mid in match_ids or []:
+        record_attempt(db, "match-refresh:" + mid, "refreshed")
+    db.commit()
+    return count

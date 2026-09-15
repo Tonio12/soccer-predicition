@@ -1,0 +1,136 @@
+"""Only coherent, verified quote batches can enter predictions or slips."""
+
+import math
+from datetime import timedelta
+from statistics import median
+
+from app.config import settings
+from app.models import OddsSnapshot, QuoteEvidence
+from app.services.evidence import now_utc, utc
+from app.services.market_specs import parse_market
+
+
+def latest_batches(db, match_id, as_of=None, max_age_minutes=None):
+    as_of = utc(as_of or now_utc())
+    max_age = (
+        max_age_minutes
+        if max_age_minutes is not None
+        else settings.odds_max_age_minutes
+    )
+    query = (
+        db.query(OddsSnapshot, QuoteEvidence)
+        .join(QuoteEvidence, QuoteEvidence.quote_id == OddsSnapshot.id)
+        .filter(
+            OddsSnapshot.match_id == match_id,
+            OddsSnapshot.captured_at <= as_of,
+            QuoteEvidence.is_demo.is_(False),
+            QuoteEvidence.period == "regular_time",
+        )
+        .order_by(OddsSnapshot.captured_at.desc(), OddsSnapshot.id.desc())
+    )
+    if max_age > 0:
+        query = query.filter(
+            OddsSnapshot.captured_at >= as_of - timedelta(minutes=max_age)
+        )
+    rows = query.all()
+    # Latest response per book. Do not revive an omitted outcome from an older batch.
+    newest = {}
+    groups = {}
+    invalid = set()
+    for quote, provenance in rows:
+        batch = newest.setdefault(quote.book, provenance.batch_id)
+        if batch != provenance.batch_id:
+            continue
+        key = (quote.book, quote.market)
+        if utc(provenance.source_updated_at) > as_of or (
+            max_age > 0
+            and utc(provenance.source_updated_at) < as_of - timedelta(minutes=max_age)
+        ):
+            invalid.add(key)
+        groups.setdefault(key, {})[quote.selection] = quote
+    valid = {}
+    for key, quotes in groups.items():
+        if key in invalid:
+            continue
+        spec = parse_market(key[1])
+        if not spec or set(quotes) != set(spec.outcomes):
+            continue
+        if not all(math.isfinite(q.odds) and q.odds > 1 for q in quotes.values()):
+            continue
+        overround = sum(1 / q.odds for q in quotes.values())
+        if not 0.98 <= overround <= 1.30:
+            continue
+        valid[key] = quotes
+    return valid
+
+
+def no_vig(quotes):
+    total = sum(1 / q.odds for q in quotes.values())
+    return {selection: (1 / q.odds) / total for selection, q in quotes.items()}
+
+
+def market_consensus(batches, market):
+    probabilities = [
+        no_vig(quotes) for (_, name), quotes in batches.items() if name == market
+    ]
+    if not probabilities:
+        return None
+    pooled = {key: median(p[key] for p in probabilities) for key in probabilities[0]}
+    total = sum(pooled.values())
+    return {key: value / total for key, value in pooled.items()}
+
+
+def screen_selection(
+    match, forecast, selection, quote, batches, as_of=None, *, require_value=True
+):
+    at = utc(as_of or now_utc())
+    if match.status != "scheduled" or utc(match.kickoff_utc) <= at:
+        return "not_prematch"
+    if (
+        forecast.match_id != match.id
+        or forecast.market != quote.market
+        or quote.match_id != match.id
+    ):
+        return "mismatched_evidence"
+    if forecast.is_demo:
+        return "demo_data"
+    if (
+        utc(forecast.generated_at) > at
+        or utc(forecast.data_cutoff) > at
+        or utc(forecast.generated_at)
+        < at - timedelta(minutes=settings.prediction_max_age_minutes)
+    ):
+        return "stale_prediction"
+    if settings.selection_require_validated_model and not forecast.evidence.get(
+        "validated", False
+    ):
+        return "model_not_validated"
+    if not forecast.evidence.get("sufficient_data", False):
+        return "insufficient_data"
+    eligible = batches.get((quote.book, quote.market), {})
+    if selection not in eligible or eligible[selection].id != quote.id:
+        return "stale_or_unverified_quote"
+    p = forecast.calibrated.get(selection)
+    raw = forecast.raw.get(selection)
+    lower = forecast.lower.get(selection)
+    if any(
+        value is None or not math.isfinite(value) or not 0 < value < 1
+        for value in (p, raw, lower)
+    ):
+        return "invalid_probability"
+    if lower > p:
+        return "invalid_probability"
+    if quote.odds > 1.25 / raw:
+        return "odds_too_long"
+    peers = [
+        no_vig(q)[selection]
+        for (_, market), q in batches.items()
+        if market == quote.market
+    ]
+    if len(peers) >= 2 and max(peers) - min(peers) > 0.12:
+        return "book_disagreement"
+    if require_value and lower * quote.odds - 1 < settings.selection_min_ev:
+        return "insufficient_value"
+    if forecast.evidence.get("h2h_conflict_selection") == selection:
+        return "h2h_conflict"
+    return None

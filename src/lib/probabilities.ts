@@ -61,8 +61,22 @@ export function predictionSummaryCopy(outcome: Outcome, percent: number): string
   return `${outcomeLabel(outcome)} · ${percent}% model probability`;
 }
 
-export function modelPickCopy(name: string, percent: number): string {
-  return `${name} · ${percent}% model probability`;
+import { pickTeamName } from '@/src/lib/teamNames';
+
+export function pickLine(options: {
+  pick: Outcome | null;
+  homeName: string;
+  awayName: string;
+  percent?: number | null;
+  finished?: boolean;
+}): string {
+  const { pick, homeName, awayName, percent, finished = false } = options;
+  if (!pick || percent == null || !Number.isFinite(percent)) {
+    return 'Prediction not available for this match.';
+  }
+  const outcome = pick === 'draw' ? 'Draw' : `${pick === 'home' ? pickTeamName(homeName) : pickTeamName(awayName)} win`;
+  const line = `${outcome} · ${percent}% model probability`;
+  return finished ? `Pre-match: ${line}` : line;
 }
 
 export function bookmakerPriceCopy(book: string, odds: number): string {
@@ -82,7 +96,11 @@ export function hasVisiblePick(bundle: {
   probabilitiesInvalid?: boolean;
   withheldReason?: string | null;
   bookmakerOdds?: { home: number; draw: number; away: number } | null;
+  headlinePick?: { probability: number } | null;
 }): boolean {
+  if (bundle.headlinePick && Number.isFinite(bundle.headlinePick.probability)) {
+    return true;
+  }
   if (
     bundle.prediction &&
     !bundle.probabilitiesInvalid &&

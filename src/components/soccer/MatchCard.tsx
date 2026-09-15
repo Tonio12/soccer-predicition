@@ -1,21 +1,18 @@
-import { Link } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Crest } from '@/src/components/ui/Crest';
+import { Icon } from '@/src/components/ui/Icon';
 import { Text } from '@/src/components/ui/Text';
-import {
-  formatKickoff,
-  formatTime,
-  isStale,
-  statusLabel,
-} from '@/src/lib/datetime';
+import { formatTime, isStale, statusLabel } from '@/src/lib/datetime';
 import {
   areProbabilitiesValid,
   bookmakerPriceCopy,
   displayPercents,
-  modelPickCopy,
+  pickLine,
 } from '@/src/lib/probabilities';
-import { color, layout, radius, space } from '@/src/theme/tokens';
+import { displayTeamName } from '@/src/lib/teamNames';
+import { color, layout, space } from '@/src/theme/tokens';
 import type { MatchBundle } from '@/src/types/football';
 
 import { SaveButton } from './SaveButton';
@@ -28,75 +25,103 @@ type MatchCardProps = {
 };
 
 export function MatchCard({ bundle, timeZone, saved, onToggleSave }: MatchCardProps) {
-  const { match, prediction, probabilitiesInvalid, withheldReason, bookmakerOdds } = bundle;
+  const router = useRouter();
+  const { match, prediction, probabilitiesInvalid, withheldReason, bookmakerOdds, headlinePick } =
+    bundle;
   const percents =
     prediction && areProbabilitiesValid(prediction.probabilities)
       ? displayPercents(prediction.probabilities)
       : null;
-  const pick = prediction?.predictedOutcome
-    ?? (bookmakerOdds
-      ? (['home', 'draw', 'away'] as const).reduce((best, key) =>
-          bookmakerOdds[key] < bookmakerOdds[best] ? key : best,
-        'home')
-      : null);
-  const pickName =
-    pick === 'home' ? match.home.name : pick === 'away' ? match.away.name : pick === 'draw' ? 'Draw' : null;
-  const modelLine =
-    prediction && percents && !probabilitiesInvalid && pickName
-      ? modelPickCopy(pickName, percents[prediction.predictedOutcome])
+  const headlinePercent =
+    headlinePick && Number.isFinite(headlinePick.probability)
+      ? Math.min(99, Math.max(1, Math.round(headlinePick.probability * 100)))
+      : null;
+  const modelLine = headlinePick
+    ? headlinePercent != null && !headlinePick.label.includes('% model probability')
+      ? `${headlinePick.label} · ${headlinePercent}% model probability`
+      : headlinePick.label
+    : prediction && percents && !probabilitiesInvalid && prediction.predictedOutcome
+      ? pickLine({
+          pick: prediction.predictedOutcome,
+          homeName: match.home.name,
+          awayName: match.away.name,
+          percent: percents[prediction.predictedOutcome],
+          finished: match.status === 'finished',
+        })
       : withheldReason ?? null;
   const bookLine =
-    bookmakerOdds && pick && pickName ? bookmakerPriceCopy(bookmakerOdds.book, bookmakerOdds[pick]) : null;
+    headlinePick?.book && headlinePick.quotedOdds != null
+      ? bookmakerPriceCopy(headlinePick.book, headlinePick.quotedOdds)
+      : bookmakerOdds && prediction?.predictedOutcome
+        ? bookmakerPriceCopy(
+            bookmakerOdds.book,
+            prediction.predictedOutcome === 'draw'
+              ? bookmakerOdds.draw
+              : bookmakerOdds[prediction.predictedOutcome],
+          )
+        : null;
   const summary = modelLine ?? bookLine;
   const stale = isStale(match.updatedAt);
+  const finished = match.status === 'finished';
+  const live = match.status === 'live';
+  const label = `${match.home.name} vs ${match.away.name}. ${statusCopy(match, timeZone)}. ${summary ?? 'Prediction not available for this match.'}${modelLine && bookLine ? ` ${bookLine}` : ''}`;
 
   return (
     <View style={styles.card}>
       <View style={styles.top}>
-        <Link href={`/match/${match.id}`} asChild>
-          <Pressable
-            accessibilityRole="link"
-            accessibilityLabel={`${match.home.name} vs ${match.away.name}. ${summary ?? 'Prediction not available for this match.'}${modelLine && bookLine ? ` ${bookLine}` : ''}`}
-            style={styles.link}>
-            <View style={styles.meta}>
-              <Text variant="caption" tone="muted">
-                {match.competition.name}
-              </Text>
-              <Text
-                variant="caption"
-                tone={match.status === 'live' ? 'danger' : match.status === 'scheduled' ? 'secondary' : 'muted'}>
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel={label}
+          onPress={() => router.push(`/match/${match.id}`)}
+          style={styles.fixture}>
+          <View style={styles.crests}>
+            <Crest name={match.home.name} uri={match.home.crestUrl} size={layout.crestCard} />
+            <Crest name={match.away.name} uri={match.away.crestUrl} size={layout.crestCard} />
+          </View>
+          <View style={styles.names}>
+            <Text variant="label" numberOfLines={1}>
+              {displayTeamName(match.home.name)}
+            </Text>
+            <Text variant="label" numberOfLines={1}>
+              {displayTeamName(match.away.name)}
+            </Text>
+          </View>
+          <View style={styles.result}>
+            {finished && match.score ? (
+              <>
+                <Text variant="h2" style={styles.score}>
+                  {match.score.home}
+                </Text>
+                <View style={styles.awayScore}>
+                  <Text variant="caption" tone="muted">
+                    FT
+                  </Text>
+                  <Text variant="h2" style={styles.score}>
+                    {match.score.away}
+                  </Text>
+                </View>
+              </>
+            ) : live && match.score ? (
+              <>
+                <Text variant="h2" style={styles.score} tone="danger">
+                  {match.score.home}
+                </Text>
+                <View style={styles.awayScore}>
+                  <Text variant="caption" tone="danger">
+                    {match.minute != null ? `${match.minute}′` : 'Live'}
+                  </Text>
+                  <Text variant="h2" style={styles.score} tone="danger">
+                    {match.score.away}
+                  </Text>
+                </View>
+              </>
+            ) : (
+              <Text variant="caption" tone={match.status === 'scheduled' ? 'secondary' : 'muted'}>
                 {statusCopy(match, timeZone)}
               </Text>
-            </View>
-            {stale ? (
-              <Text variant="caption" tone="warning">
-                Stale data
-              </Text>
-            ) : null}
-            <View style={styles.teams}>
-              <TeamRow name={match.home.name} crestUrl={match.home.crestUrl} side="Home" />
-              <Text variant="caption" tone="muted" style={styles.versus}>
-                vs
-              </Text>
-              <TeamRow name={match.away.name} crestUrl={match.away.crestUrl} side="Away" />
-            </View>
-            <Text variant="bodySmall" tone="secondary">
-              {match.status === 'scheduled'
-                ? formatKickoff(match.kickoffUtc, timeZone)
-                : match.status === 'live' || match.status === 'finished'
-                  ? scoreLine(match)
-                  : statusLabel(match.status)}
-            </Text>
-            <Text variant="body" style={styles.summary}>
-              {summary ?? 'Prediction not available for this match.'}
-            </Text>
-            {modelLine && bookLine ? (
-              <Text variant="bodySmall" tone="secondary">
-                {bookLine}
-              </Text>
-            ) : null}
-          </Pressable>
-        </Link>
+            )}
+          </View>
+        </Pressable>
         <SaveButton
           saved={saved}
           homeName={match.home.name}
@@ -104,30 +129,17 @@ export function MatchCard({ bundle, timeZone, saved, onToggleSave }: MatchCardPr
           onToggle={onToggleSave}
         />
       </View>
-    </View>
-  );
-}
-
-function TeamRow({
-  name,
-  crestUrl,
-  side,
-}: {
-  name: string;
-  crestUrl?: string;
-  side: string;
-}) {
-  return (
-    <View style={styles.teamRow}>
-      <Crest name={name} uri={crestUrl} size={layout.crestCard} />
-      <View style={styles.teamText}>
-        <Text variant="caption" tone="muted">
-          {side}
+      <Pressable
+        accessibilityRole="link"
+        accessibilityLabel={label}
+        onPress={() => router.push(`/match/${match.id}`)}
+        style={styles.prediction}>
+        <Text variant="caption" tone="secondary" style={styles.summary} numberOfLines={2}>
+          {stale ? 'Stale data · ' : ''}
+          {summary ?? 'Prediction not available for this match.'}
         </Text>
-        <Text variant="h3" numberOfLines={2}>
-          {name}
-        </Text>
-      </View>
+        <Icon name="chevron" color={color.text.muted} size={layout.iconControl} />
+      </Pressable>
     </View>
   );
 }
@@ -142,49 +154,58 @@ function statusCopy(match: MatchBundle['match'], timeZone: string): string {
   return statusLabel(match.status);
 }
 
-function scoreLine(match: MatchBundle['match']): string {
-  if (!match.score) return statusLabel(match.status);
-  return `${match.score.home}–${match.score.away}`;
-}
-
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: color.bg.surface,
-    borderColor: color.border.subtle,
-    borderRadius: radius.card,
-    borderWidth: 1,
-    padding: space[16],
+    borderBottomColor: color.border.subtle,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: space[8],
+    paddingVertical: space[12],
   },
   top: {
-    flexDirection: 'row',
-    gap: space[8],
-  },
-  link: {
-    flex: 1,
-    gap: space[12],
-  },
-  meta: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: space[8],
-    justifyContent: 'space-between',
-  },
-  teams: {
-    gap: space[8],
-  },
-  teamRow: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: space[12],
+    gap: space[4],
   },
-  teamText: {
+  fixture: {
+    alignItems: 'center',
     flex: 1,
+    flexDirection: 'row',
+    gap: space[12],
     minWidth: 0,
   },
-  versus: {
-    marginLeft: layout.crestCard + space[12],
+  crests: {
+    gap: space[8],
+  },
+  names: {
+    flex: 1,
+    gap: space[8],
+    justifyContent: 'center',
+    minWidth: 0,
+  },
+  result: {
+    alignItems: 'flex-end',
+    gap: space[8],
+    justifyContent: 'center',
+    minWidth: space[40],
+  },
+  awayScore: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: space[8],
+  },
+  score: {
+    fontVariant: ['tabular-nums'],
+    minWidth: space[24],
+    textAlign: 'right',
+  },
+  prediction: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: space[8],
+    minHeight: layout.touch,
+    paddingLeft: layout.crestCard + space[12],
   },
   summary: {
-    marginTop: space[4],
+    flex: 1,
   },
 });

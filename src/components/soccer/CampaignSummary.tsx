@@ -50,13 +50,28 @@ export function CampaignSummary({ campaign = null, demo = false, interactive = t
             : 'Demo progress: days 1 and 2 complete, day 3 current, days 4 to 7 upcoming'}>
           {Array.from({ length: Math.min(days, 10) }, (_, index) => {
             const day = campaign?.track?.[index];
-            const complete = day ? day.status === 'complete' : index < current - 1;
+            const won = day ? ['complete', 'won', 'void'].includes(day.status) : false;
+            const lost = day?.status === 'lost';
+            const settled = won || lost || (!day && index < current - 1);
             const currentDay = day ? day.dayIndex === campaign?.currentDayIndex : index === current - 1;
             return (
-              <View key={index} style={[styles.step, complete && styles.complete, currentDay && styles.current]}>
-                {complete
-                  ? <Icon name="check" size={layout.iconControl} color={color.accent.onPrimary} />
-                  : <Text variant="caption" tone={currentDay ? 'accent' : 'muted'}>{index + 1}</Text>}
+              <View
+                key={index}
+                style={[
+                  styles.step,
+                  settled && styles.complete,
+                  lost && styles.lost,
+                  currentDay && styles.current,
+                ]}>
+                {won ? (
+                  <Icon name="check" size={layout.iconControl} color={color.accent.onPrimary} />
+                ) : lost ? (
+                  <Icon name="close" size={layout.iconControl} color={color.accent.onPrimary} />
+                ) : (
+                  <Text variant="caption" tone={currentDay ? 'accent' : 'muted'}>
+                    {index + 1}
+                  </Text>
+                )}
               </View>
             );
           })}
@@ -78,6 +93,7 @@ const styles = StyleSheet.create({
   progress: { flexDirection: 'row', justifyContent: 'space-between', gap: space[4], flexWrap: 'wrap' },
   step: { width: space[32], height: space[32], borderRadius: radius.pill, backgroundColor: color.bg.elevated, alignItems: 'center', justifyContent: 'center' },
   complete: { backgroundColor: color.accent.primary },
+  lost: { backgroundColor: color.status.danger },
   current: { backgroundColor: color.bg.surface, borderWidth: 2, borderColor: color.accent.primary },
   pressed: { opacity: 0.8 },
 });

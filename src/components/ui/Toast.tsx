@@ -3,22 +3,33 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState } fro
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { color, layout, radius, space, zIndex } from '@/src/theme/tokens';
+import { color, editorial, layout, overlayShadow, radius, space, zIndex } from '@/src/theme/tokens';
 
+import { Icon } from './Icon';
 import { Text } from './Text';
 
-type ToastAction = {
+export type ToastTone = 'neutral' | 'success' | 'error';
+
+export type ToastAction = {
   label: string;
   onPress: () => void;
+};
+
+export type ToastOptions = {
+  action?: ToastAction;
+  tone?: ToastTone;
+  durationMs?: number;
 };
 
 type ToastState = {
   message: string;
   action?: ToastAction;
+  tone: ToastTone;
 };
 
 type ToastContextValue = {
-  showToast: (message: string, action?: ToastAction) => void;
+  showToast: (message: string, options?: ToastOptions) => void;
+  hideToast: () => void;
 };
 
 const ToastContext = createContext<ToastContextValue | null>(null);
@@ -28,31 +39,61 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<ToastState | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showToast = useCallback((message: string, action?: ToastAction) => {
+  const hideToast = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
-    setToast({ message, action });
-    timer.current = setTimeout(() => setToast(null), action ? 6000 : 2800);
+    timer.current = null;
+    setToast(null);
   }, []);
 
-  const value = useMemo(() => ({ showToast }), [showToast]);
+  const showToast = useCallback(
+    (message: string, options?: ToastOptions) => {
+      if (timer.current) clearTimeout(timer.current);
+      const tone = options?.tone ?? 'neutral';
+      setToast({ message, action: options?.action, tone });
+      const duration =
+        options?.durationMs ??
+        (options?.action ? 8000 : tone === 'error' ? 5000 : 2800);
+      timer.current = setTimeout(() => setToast(null), duration);
+    },
+    [],
+  );
+
+  const value = useMemo(() => ({ showToast, hideToast }), [hideToast, showToast]);
+  const iconName = toast?.tone === 'success' ? 'success' : toast?.tone === 'error' ? 'alert' : null;
+  const iconColor =
+    toast?.tone === 'success'
+      ? color.accent.primary
+      : toast?.tone === 'error'
+        ? color.status.danger
+        : color.text.secondary;
 
   return (
     <ToastContext.Provider value={value}>
       {children}
       {toast ? (
         <View
-          accessibilityLiveRegion="polite"
+          accessibilityLiveRegion={toast.tone === 'error' ? 'assertive' : 'polite'}
           accessibilityRole="alert"
-          style={[styles.toast, { bottom: insets.bottom + 72, zIndex: zIndex.toast }]}>
+          pointerEvents="box-none"
+          style={[
+            styles.toast,
+            overlayShadow,
+            toast.tone === 'error' && styles.error,
+            toast.tone === 'success' && styles.success,
+            { bottom: insets.bottom + editorial.navHeight, zIndex: zIndex.toast },
+          ]}>
+          {iconName ? <Icon name={iconName} color={iconColor} size={layout.iconControl} /> : null}
           <Text variant="bodySmall" style={styles.message}>
             {toast.message}
           </Text>
           {toast.action ? (
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel={toast.action.label}
               onPress={() => {
-                toast.action?.onPress();
-                setToast(null);
+                const action = toast.action;
+                hideToast();
+                action?.onPress();
               }}
               style={styles.action}>
               <Text variant="label" tone="accent">
@@ -60,6 +101,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               </Text>
             </Pressable>
           ) : null}
+          <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" onPress={hideToast} style={styles.dismiss}>
+            <Icon name="close" color={color.text.secondary} size={layout.iconControl} />
+          </Pressable>
         </View>
       ) : null}
     </ToastContext.Provider>
@@ -76,26 +120,39 @@ const styles = StyleSheet.create({
   toast: {
     alignItems: 'center',
     alignSelf: 'center',
-    backgroundColor: color.bg.elevated,
-    borderColor: color.border.control,
+    backgroundColor: color.bg.surface,
+    borderColor: color.border.subtle,
     borderRadius: radius.button,
     borderWidth: 1,
     flexDirection: 'row',
-    gap: space[12],
+    gap: space[8],
     left: space[16],
     maxWidth: 480,
     minHeight: layout.touch,
-    paddingHorizontal: space[16],
-    paddingVertical: space[12],
+    paddingHorizontal: space[12],
+    paddingVertical: space[8],
     position: 'absolute',
     right: space[16],
+  },
+  error: {
+    borderColor: color.status.danger,
+  },
+  success: {
+    borderColor: color.accent.primary,
   },
   message: {
     color: color.text.primary,
     flex: 1,
   },
   action: {
-    minHeight: layout.touch,
     justifyContent: 'center',
+    minHeight: layout.touch,
+    paddingHorizontal: space[4],
+  },
+  dismiss: {
+    alignItems: 'center',
+    height: layout.touch,
+    justifyContent: 'center',
+    width: layout.touch,
   },
 });

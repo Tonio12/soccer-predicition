@@ -12,6 +12,7 @@ type SearchFieldProps = {
   onChangeText: (value: string) => void;
   label?: string;
   placeholder?: string;
+  compact?: boolean;
 };
 
 export function SearchField({
@@ -19,12 +20,13 @@ export function SearchField({
   onChangeText,
   label = 'Search matches',
   placeholder = 'Team or league, for example Arsenal',
+  compact = false,
 }: SearchFieldProps) {
   const [focused, setFocused] = useState(false);
 
   return (
     <View style={styles.wrap}>
-      <Text variant="label">{label}</Text>
+      {compact ? null : <Text variant="label">{label}</Text>}
       <View style={[styles.fieldWrap, focused && styles.focused]}>
         <Icon name="search" color={color.text.muted} size={layout.iconControl} />
         <TextInput

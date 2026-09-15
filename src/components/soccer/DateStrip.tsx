@@ -1,10 +1,11 @@
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Icon } from '@/src/components/ui/Icon';
+import { Pressable, StyleSheet, View } from 'react-native';
 
+import { Icon } from '@/src/components/ui/Icon';
 import { Text } from '@/src/components/ui/Text';
 import {
   addDaysKey,
   formatLongDate,
+  formatPicksDate,
   isoFromDateKey,
   todayKey,
 } from '@/src/lib/datetime';
@@ -19,32 +20,37 @@ type DateStripProps = {
 
 export function DateStrip({ timeZone, selectedKey, onSelect, onOpenCalendar }: DateStripProps) {
   const today = todayKey(timeZone);
-  const keys = Array.from({ length: 8 }, (_, index) => addDaysKey(today, index - 1));
+  const minKey = addDaysKey(today, -14);
+  const maxKey = addDaysKey(today, 14);
+  const prev = addDaysKey(selectedKey, -1);
+  const next = addDaysKey(selectedKey, 1);
+  const canPrev = prev >= minKey;
+  const canNext = next <= maxKey;
 
   return (
     <View style={styles.row}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
-        {keys.map((key) => {
-          const selected = key === selectedKey;
-          const label = key === today ? 'Today' : new Date(`${key}T12:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' });
-          return (
-            <Pressable
-              key={key}
-              accessibilityRole="button"
-              accessibilityLabel={formatLongDate(isoFromDateKey(key), timeZone)}
-              accessibilityState={{ selected }}
-              onPress={() => onSelect(key)}
-              style={[styles.chip, selected && styles.selected]}>
-              <Text variant="label" tone={selected ? 'accent' : 'primary'}>
-                {label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Choose a date"
+        accessibilityLabel="Previous day"
+        disabled={!canPrev}
+        onPress={() => canPrev && onSelect(prev)}
+        style={[styles.arrow, !canPrev && styles.disabled]}>
+        <Icon name="chevronBack" color={color.text.primary} size={layout.iconControl} />
+      </Pressable>
+      <Text variant="label" style={styles.date}>
+        {formatPicksDate(isoFromDateKey(selectedKey), timeZone)}
+      </Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Next day"
+        disabled={!canNext}
+        onPress={() => canNext && onSelect(next)}
+        style={[styles.arrow, !canNext && styles.disabled]}>
+        <Icon name="chevron" color={color.text.primary} size={layout.iconControl} />
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Choose a date, currently ${formatLongDate(isoFromDateKey(selectedKey), timeZone)}`}
         onPress={onOpenCalendar}
         style={styles.calendar}>
         <Icon name="calendar" color={color.text.primary} size={layout.iconControl} />
@@ -57,28 +63,24 @@ const styles = StyleSheet.create({
   row: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: space[8],
+    gap: space[4],
   },
-  strip: {
-    gap: space[8],
-    paddingVertical: space[4],
-  },
-  chip: {
-    borderColor: color.border.control,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    minHeight: layout.touch,
+  arrow: {
+    alignItems: 'center',
+    height: layout.touch,
     justifyContent: 'center',
-    paddingHorizontal: space[16],
+    width: layout.touch,
   },
-  selected: {
-    backgroundColor: color.accent.subtle,
-    borderColor: color.accent.primary,
-    borderWidth: 2,
+  disabled: {
+    opacity: 0.35,
+  },
+  date: {
+    flex: 1,
+    textAlign: 'center',
   },
   calendar: {
     alignItems: 'center',
-    borderColor: color.border.control,
+    borderColor: color.border.subtle,
     borderRadius: radius.pill,
     borderWidth: 1,
     height: layout.touch,
