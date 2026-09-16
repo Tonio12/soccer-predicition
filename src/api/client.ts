@@ -16,6 +16,92 @@ function resolveApiUrl(): string {
 
 export const API_URL = resolveApiUrl();
 
+/**
+ * A cold API spends time ingesting fixtures and prices before its first
+ * response, so reads wait longer and retry transient failures instead of
+ * surfacing an error while the server is still starting.
+ */
+const READ_TIMEOUT_MS = 45_000;
+// Creating a campaign refreshes forecasts for the fixtures it can pick from.
+const WRITE_TIMEOUT_MS = 120_000;
+// Spread over roughly 18s so a restarting API has time to accept connections.
+const RETRY_DELAYS_MS = [700, 1500, 3000, 5000, 8000];
+const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
+
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    function onAbort() {
+      clearTimeout(timer);
+      reject(abortError());
+    }
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function abortError(): Error {
+  const error = new Error('Aborted');
+  error.name = 'AbortError';
+  return error;
+}
+
+async function request(
+  path: string,
+  options: {
+    signal?: AbortSignal;
+    method?: string;
+    body?: unknown;
+    label: string;
+    timeoutMs?: number;
+    attempts?: number;
+  },
+): Promise<Response> {
+  const { signal, method = 'GET', body, label } = options;
+  const timeoutMs = options.timeoutMs ?? (method === 'GET' ? READ_TIMEOUT_MS : WRITE_TIMEOUT_MS);
+  // Only reads are retried; repeating a write could create a duplicate campaign.
+  const attempts = options.attempts ?? (method === 'GET' ? RETRY_DELAYS_MS.length + 1 : 1);
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (signal?.aborted) throw abortError();
+    const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(`${API_URL}${path}`, {
+        method,
+        signal: controller.signal,
+        headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      if (response.ok) return response;
+      if (!RETRYABLE_STATUS.has(response.status) || attempt === attempts - 1) {
+        throw new Error(`${label} failed (${response.status})`);
+      }
+      lastError = new Error(`${label} failed (${response.status})`);
+    } catch (error) {
+      // The caller aborted, so stop instead of retrying.
+      if (signal?.aborted) throw abortError();
+      if (attempt === attempts - 1) throw error;
+      lastError = error;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    }
+    await delay(RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)], signal);
+  }
+
+  throw lastError instanceof Error ? lastError : new Error(`${label} failed`);
+}
+
 export type CatalogResponse = {
   source: string;
   usingDemo: boolean;
@@ -26,27 +112,27 @@ export type CatalogResponse = {
 
 export async function fetchCatalog(signal?: AbortSignal, timeZone = 'UTC'): Promise<CatalogResponse> {
   const params = new URLSearchParams({ timeZone });
-  const response = await fetch(`${API_URL}/v1/matches?${params.toString()}`, { signal });
-  if (!response.ok) {
-    throw new Error(`Catalog request failed (${response.status})`);
-  }
+  const response = await request(`/v1/matches?${params.toString()}`, {
+    signal,
+    label: 'Catalog request',
+  });
   return response.json();
 }
 
 export async function fetchMatch(id: string, signal?: AbortSignal) {
-  const response = await fetch(`${API_URL}/v1/matches/${encodeURIComponent(id)}`, { signal });
-  if (!response.ok) {
-    throw new Error(`Match request failed (${response.status})`);
-  }
+  const response = await request(`/v1/matches/${encodeURIComponent(id)}`, {
+    signal,
+    label: 'Match request',
+  });
   return response.json();
 }
 
 export async function fetchCampaigns(signal?: AbortSignal, timeZone = 'UTC'): Promise<import('@/src/types/football').Campaign[]> {
   const params = new URLSearchParams({ timeZone });
-  const response = await fetch(`${API_URL}/v1/campaigns?${params.toString()}`, { signal });
-  if (!response.ok) {
-    throw new Error(`Campaign request failed (${response.status})`);
-  }
+  const response = await request(`/v1/campaigns?${params.toString()}`, {
+    signal,
+    label: 'Campaign request',
+  });
   return response.json();
 }
 
@@ -54,27 +140,21 @@ export async function createCampaign(
   input: { targetOdds: number; days: number; timeZone: string },
   signal?: AbortSignal,
 ): Promise<import('@/src/types/football').Campaign> {
-  const response = await fetch(`${API_URL}/v1/campaigns`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
+  const response = await request('/v1/campaigns', {
     signal,
+    method: 'POST',
+    body: input,
+    label: 'Campaign create',
   });
-  if (!response.ok) {
-    throw new Error(`Campaign create failed (${response.status})`);
-  }
   return response.json();
 }
 
 export async function stopCampaign(id: string, timeZone = 'UTC', signal?: AbortSignal): Promise<import('@/src/types/football').Campaign> {
   const params = new URLSearchParams({ timeZone });
-  const response = await fetch(`${API_URL}/v1/campaigns/${encodeURIComponent(id)}/stop?${params.toString()}`, {
-    method: 'POST',
-    signal,
-  });
-  if (!response.ok) {
-    throw new Error(`Campaign stop failed (${response.status})`);
-  }
+  const response = await request(
+    `/v1/campaigns/${encodeURIComponent(id)}/stop?${params.toString()}`,
+    { signal, method: 'POST', label: 'Campaign stop' },
+  );
   return response.json();
 }
 
@@ -84,33 +164,22 @@ export async function restoreCampaign(
   signal?: AbortSignal,
 ): Promise<import('@/src/types/football').Campaign> {
   const params = new URLSearchParams({ timeZone });
-  const response = await fetch(
-    `${API_URL}/v1/campaigns/${encodeURIComponent(id)}/restore?${params.toString()}`,
-    {
-      method: 'POST',
-      signal,
-    },
+  const response = await request(
+    `/v1/campaigns/${encodeURIComponent(id)}/restore?${params.toString()}`,
+    { signal, method: 'POST', label: 'Campaign restore' },
   );
-  if (!response.ok) {
-    throw new Error(`Campaign restore failed (${response.status})`);
-  }
   return response.json();
 }
 
 export async function deleteCampaign(id: string, signal?: AbortSignal): Promise<void> {
-  const response = await fetch(`${API_URL}/v1/campaigns/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
+  await request(`/v1/campaigns/${encodeURIComponent(id)}`, {
     signal,
+    method: 'DELETE',
+    label: 'Campaign delete',
   });
-  if (!response.ok) {
-    throw new Error(`Campaign delete failed (${response.status})`);
-  }
 }
 
 export async function fetchPlans(signal?: AbortSignal): Promise<import('@/src/types/football').Plan[]> {
-  const response = await fetch(`${API_URL}/v1/plans`, { signal });
-  if (!response.ok) {
-    throw new Error(`Plan request failed (${response.status})`);
-  }
+  const response = await request('/v1/plans', { signal, label: 'Plan request' });
   return response.json();
 }

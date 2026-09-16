@@ -10,9 +10,10 @@ type CampaignSummaryProps = {
   campaign?: Campaign | null;
   demo?: boolean;
   interactive?: boolean;
+  loading?: boolean;
 };
 
-export function CampaignSummary({ campaign = null, demo = false, interactive = true }: CampaignSummaryProps) {
+export function CampaignSummary({ campaign = null, demo = false, interactive = true, loading = false }: CampaignSummaryProps) {
   const router = useRouter();
   const days = campaign?.days ?? 7;
   const current = campaign?.currentDayIndex ?? 3;
@@ -20,12 +21,16 @@ export function CampaignSummary({ campaign = null, demo = false, interactive = t
     ? '7-day rollover'
     : campaign
       ? campaign.name
-      : 'Start a campaign';
+      : loading
+        ? 'Checking your campaigns'
+        : 'Start a campaign';
   const body = demo && !campaign
     ? 'Day 3 of 7 · Demo campaign'
     : campaign
       ? `Day ${campaign.currentDayIndex ?? 1} of ${campaign.days} · target ${(campaign.targetOdds ?? 2).toFixed(2)}`
-      : 'Pick a combined-odds target and how many days to run';
+      : loading
+        ? 'Loading any campaign already running'
+        : 'Pick a combined-odds target and how many days to run';
 
   return (
     <Pressable

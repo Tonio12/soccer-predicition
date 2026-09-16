@@ -289,3 +289,4 @@ class HealthOut(BaseModel):
     matchCount: int
     predictionCount: int
     modelVersion: str
+    warmup: str = "idle"

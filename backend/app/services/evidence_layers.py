@@ -47,6 +47,8 @@ def _field_coverage(sample: dict, field: str) -> tuple[int, int]:
 
 def _support_goal_rates(db, match, at, demo: bool):
     """Shot/xG-implied goal means from the same fixture sample. None if too thin."""
+    from app.services.poisson import league_means
+
     xg = match_sample(db, match, at, "xg", demo=demo)
     xg_home, xg_away = _field_coverage(xg, "xg")
     if min(xg_home, xg_away) >= settings.support_min_team_fields and xg.get("rows"):
@@ -56,6 +58,7 @@ def _support_goal_rates(db, match, at, demo: bool):
             match.home_team_id,
             match.away_team_id,
             settings.prediction_half_life_days,
+            league=league_means(db, match, "xg", at, demo),
         )
         if rates:
             return (
@@ -81,6 +84,7 @@ def _support_goal_rates(db, match, at, demo: bool):
         match.home_team_id,
         match.away_team_id,
         settings.prediction_half_life_days,
+        league=league_means(db, match, "shots", at, demo),
     )
     if not shot_rates:
         return None

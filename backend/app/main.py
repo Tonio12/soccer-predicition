@@ -10,8 +10,7 @@ from app.db import SessionLocal, engine
 from app.models import Match, Prediction
 from app.routers import admin, matches, platform
 from app.schemas import HealthOut
-from app.services.ingest import ingest_history_seasons, refresh_live_snapshot
-from app.services.phase7 import bootstrap_phase7
+from app.services import warmup
 from app.services.seed import seed_if_empty
 
 import app.models  # noqa: F401  ensure metadata is loaded
@@ -25,11 +24,11 @@ async def lifespan(_: FastAPI):
     db = SessionLocal()
     try:
         seed_if_empty(db)
-        ingest_history_seasons(db)
-        refresh_live_snapshot(db)
-        bootstrap_phase7(db, refill_campaign=True)
     finally:
         db.close()
+    # Provider ingestion continues on a worker thread so stored fixtures,
+    # campaigns and prices are served within a second of start-up.
+    warmup.start(SessionLocal)
     yield
 
 
@@ -59,6 +58,7 @@ def health():
             matchCount=db.query(Match).count(),
             predictionCount=db.query(Prediction).count(),
             modelVersion=settings.model_version,
+            warmup=warmup.phase(),
         )
     except Exception:
         return HealthOut(
@@ -67,6 +67,7 @@ def health():
             matchCount=0,
             predictionCount=0,
             modelVersion=settings.model_version,
+            warmup=warmup.phase(),
         )
     finally:
         db.close()

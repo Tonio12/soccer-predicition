@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 import time
 
 import httpx
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -186,35 +187,49 @@ def _finished_in_competition(
 
 
 def ingest_history_seasons(db: Session) -> int:
-    """Pull the last completed season so early-year rates are not 2-game samples."""
+    """Pull recent completed seasons so rates and held-out blocks are not tiny.
+
+    One season leaves a chronological test block of roughly eighty fixtures, which is
+    too small to tell a fitted model from the baseline, so no model can be promoted.
+    """
     if not settings.football_data_token:
         return 0
-    year = _history_year()
-    start = datetime(year, 7, 1, tzinfo=timezone.utc)
-    end = datetime(year + 1, 7, 1, tzinfo=timezone.utc)
-    missing = [
-        code
-        for code, (competition_id, _name) in COMPETITIONS.items()
-        if _finished_in_competition(db, competition_id, start, end) < 80
-    ]
-    if not missing and _finished_between(db, start, end) >= 200:
+    from app.services.match_data import recent_attempt, record_attempt
+
+    wanted = []
+    for year in (
+        _history_year() - offset for offset in range(max(1, settings.history_seasons))
+    ):
+        start = datetime(year, 7, 1, tzinfo=timezone.utc)
+        end = datetime(year + 1, 7, 1, tzinfo=timezone.utc)
+        for code, (competition_id, name) in COMPETITIONS.items():
+            key = f"history:{code}:{year}"
+            if _finished_in_competition(
+                db, competition_id, start, end
+            ) >= 80 or recent_attempt(db, key, settings.history_retry_hours):
+                continue
+            wanted.append((year, code, competition_id, name, key))
+    if not wanted:
         return 0
     teams: dict[str, Team] = {}
     count = 0
     with httpx.Client(
         timeout=30.0, headers={"X-Auth-Token": settings.football_data_token}
     ) as client:
-        for code, (competition_id, name) in COMPETITIONS.items():
-            if (
-                code not in missing
-                and _finished_in_competition(db, competition_id, start, end) >= 80
-            ):
+        for year, code, competition_id, name, key in wanted:
+            # Claim the season first: a manual run and the worker can overlap here.
+            try:
+                with db.begin_nested():
+                    record_attempt(db, key, "requested")
+            except IntegrityError:
                 continue
             _ensure_competition(db, competition_id, name)
             response = client.get(
                 f"https://api.football-data.org/v4/competitions/{code}/matches",
                 params={"season": year},
             )
+            # Older seasons sit outside some provider plans; record and move on.
+            record_attempt(db, key, str(response.status_code))
             if response.status_code != 200:
                 continue
             for item in response.json().get("matches", []):
@@ -222,8 +237,7 @@ def ingest_history_seasons(db: Session) -> int:
                     count += 1
             db.flush()
             time.sleep(0.7)
-    if count:
-        db.commit()
+    db.commit()
     return count
 
 

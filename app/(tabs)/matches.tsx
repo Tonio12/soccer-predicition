@@ -28,7 +28,7 @@ const FIXTURE_STATUSES: MatchStatus[] = ['scheduled', 'live', 'postponed'];
 const RESULT_STATUSES: MatchStatus[] = ['finished', 'cancelled'];
 
 export default function MatchesScreen() {
-  const { bundles, loading, reload, offline } = useCatalog();
+  const { bundles, loading, error, reload, offline } = useCatalog();
   const { timeZone } = useSettings();
   const { isSaved, toggleSaved } = useSaved();
   const filters = useMatchesFilter();
@@ -138,6 +138,12 @@ export default function MatchesScreen() {
           <MatchCardSkeleton />
           <MatchCardSkeleton />
         </View>
+      ) : error && bundles.length === 0 ? (
+        <EmptyState
+          title="Matches aren’t loading"
+          body="The prediction service didn’t answer. It can take a moment after a restart while fixtures and prices are collected."
+          action={<Button label="Try again" onPress={() => reload()} />}
+        />
       ) : dayBundles.length === 0 ? (
         <EmptyState
           title={filters.view === 'results' ? 'No results for this date' : 'No fixtures for this date'}

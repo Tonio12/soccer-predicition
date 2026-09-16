@@ -2,6 +2,7 @@
 
 import hashlib
 import math
+import time
 from datetime import timedelta
 
 import numpy as np
@@ -14,6 +15,7 @@ from app.modeling.core import (
     fit_model,
     market_probabilities,
     score_grid,
+    weights,
 )
 from app.modeling.data import training_rows
 from app.modeling.evaluation import paired_loss_interval, probability_metrics
@@ -242,6 +244,7 @@ def train_candidate(db, competition, family="goals", as_of=None):
         )
         report["loss_difference_95"] = paired_loss_interval(records)
         report["market_loss_difference_95"] = paired_loss_interval(records, "market")
+        report["market_benchmark_n"] = report["market"]["n"]
         for item in report["calibration"]:
             if item["n"] >= 30:
                 config["lower_bins"].setdefault(item["selection"], {})[
@@ -250,14 +253,27 @@ def train_candidate(db, competition, family="goals", as_of=None):
         parameters["calibrations"][market] = config
         interval = report["loss_difference_95"]
         market_interval = report["market_loss_difference_95"]
-        # Promotion requires independent predictive evidence and a quoted market benchmark.
-        if (
+        # Promotion always requires held-out evidence against the baseline. The quoted
+        # market benchmark is judged only where enough priced fixtures were archived.
+        beats_baseline = (
             report["n"] >= settings.min_validation_matches
-            and report["market"]["n"] >= settings.min_validation_matches
             and interval
             and interval[1] < 0
+        )
+        if (
+            report["market"]["n"] >= settings.min_validation_matches
             and market_interval
-            and market_interval[1] < 0
+        ):
+            benchmark = "passed" if market_interval[1] < 0 else "failed"
+        else:
+            benchmark = "unavailable"
+        report["market_benchmark"] = benchmark
+        if beats_baseline and (
+            benchmark == "passed"
+            or (
+                benchmark == "unavailable"
+                and not settings.promotion_require_market_benchmark
+            )
         ):
             validated.append(market)
         reports[market] = report
@@ -291,6 +307,309 @@ def train_candidate(db, competition, family="goals", as_of=None):
     db.add(artifact)
     db.commit()
     return artifact
+
+
+def _pooled_blocks(db, family, at):
+    """Chronological blocks over every competition at once."""
+    rows = training_rows(db, at, None, family)
+    if len(rows) < 600:
+        raise ValueError(
+            f"pooled/{family}: need at least 600 observed matches, have {len(rows)}"
+        )
+    dates = sorted({r["kickoff"].date() for r in rows})
+    boundaries = [dates[int(len(dates) * f)] for f in (0.5, 0.65, 0.8)]
+    test = [r for r in rows if r["kickoff"].date() >= boundaries[2]]
+    calibrate_dates = [
+        r for r in rows if boundaries[1] <= r["kickoff"].date() < boundaries[2]
+    ]
+    tune_dates = [
+        r for r in rows if boundaries[0] <= r["kickoff"].date() < boundaries[1]
+    ]
+    if min(map(len, (tune_dates, calibrate_dates, test))) < 30:
+        raise ValueError("Insufficient distinct chronological blocks")
+    fit_at = min(r["kickoff"] for r in tune_dates) - timedelta(minutes=1)
+    tune_end = min(r["kickoff"] for r in calibrate_dates) - timedelta(minutes=1)
+    calibration_end = min(r["kickoff"] for r in test) - timedelta(minutes=1)
+    # Each stage sees only what had been observed by its own cutoff.
+    train = training_rows(db, fit_at, None, family)
+    tune = [
+        r
+        for r in training_rows(db, tune_end, None, family)
+        if boundaries[0] <= r["kickoff"].date() < boundaries[1]
+    ]
+    calibrate = [
+        r
+        for r in training_rows(db, calibration_end, None, family)
+        if boundaries[1] <= r["kickoff"].date() < boundaries[2]
+    ]
+    if len(train) < 300 or not tune or len(calibrate) < 30:
+        raise ValueError(
+            "Historical availability does not support a pooled backtest. Import a "
+            "timestamped archive or collect forward observations."
+        )
+    for row in train + tune + calibrate + test:
+        # The pooled fit uses team ratings only; optional features stay per competition.
+        row["features"] = {}
+    return rows, train, tune, calibrate, test, boundaries, fit_at
+
+
+def _pooled_grids(db, parameters, block, training, competition_of, half_life):
+    """Fitted and served-fallback distributions per fixture, shared across markets."""
+    by_competition = {}
+    for row in training:
+        by_competition.setdefault(competition_of.get(row["id"]), []).append(row)
+    out = []
+    for row in block:
+        cutoff = row["kickoff"] - timedelta(minutes=1)
+        peers = [
+            r
+            for r in by_competition.get(competition_of.get(row["id"]), ())
+            if r["available_at"] <= cutoff and r["kickoff"] < cutoff
+        ]
+        if not peers:
+            continue
+        league = None
+        if len(peers) >= settings.baseline_league_min_matches:
+            w = weights(peers, cutoff, half_life)
+            if w.sum() > 0:
+                league = (
+                    float(np.average([r["home_value"] for r in peers], weights=w)),
+                    float(np.average([r["away_value"] for r in peers], weights=w)),
+                )
+        try:
+            lh, la = expected_counts(parameters, row["home"], row["away"])
+            fitted = score_grid(lh, la, parameters["rho"], parameters["alpha"])
+            served = baseline(
+                peers, cutoff, row["home"], row["away"], half_life, league=league
+            )
+        except (ValueError, OverflowError):
+            continue
+        if not served:
+            continue
+        out.append(
+            {
+                "row": row,
+                "fitted": fitted,
+                "baseline": score_grid(*served),
+                "batches": latest_batches(db, row["id"], cutoff),
+            }
+        )
+    return out
+
+
+def _pooled_records(grids, market):
+    records = []
+    for item in grids:
+        raw = market_probabilities(item["fitted"], market)
+        benchmark = market_probabilities(item["baseline"], market)
+        if not raw or not benchmark:
+            continue
+        records.append(
+            {
+                "id": item["row"]["id"],
+                "date": item["row"]["kickoff"].isoformat(),
+                "raw": raw,
+                "p": raw,
+                "actual": actual_outcome(item["row"], market),
+                "baseline": benchmark,
+                "market": market_consensus(item["batches"], market),
+            }
+        )
+    return records
+
+
+def train_pooled(db, family="goals", as_of=None, half_lives=(90.0, 180.0, 365.0)):
+    """Fit one model across every competition, then write it per competition.
+
+    A single league offers roughly two hundred held-out fixtures, too few to separate
+    a fitted model from the baseline at 95%. Pooling multiplies the evidence, and
+    teams meeting in continental competition keep the ratings comparable.
+    """
+    at = utc(as_of or now_utc())
+    rows, train, tune, calibrate, test, boundaries, fit_at = _pooled_blocks(
+        db, family, at
+    )
+    competition_of = dict(db.query(Match.id, Match.competition_id))
+    markets = DEFAULT_MARKETS[family]
+    target = markets[0]
+    kinds = (
+        ["poisson", "dixon_coles"]
+        if family == "goals"
+        else ["poisson", "negative_binomial"]
+    )
+    candidates = []
+    for kind in kinds:
+        for half_life in half_lives:
+            try:
+                parameters = fit_model(train, fit_at, kind, half_life)
+                grids = _pooled_grids(
+                    db, parameters, tune, train, competition_of, half_life
+                )
+                score = probability_metrics(_pooled_records(grids, target))["log_loss"]
+            except (ValueError, OverflowError):
+                continue
+            if score is not None:
+                candidates.append((score, half_life, parameters))
+    if not candidates:
+        raise ValueError("No pooled candidate converged with usable validation")
+    _, half_life, parameters = min(candidates, key=lambda item: item[0])
+    parameters["calibrations"] = {}
+    calibration_grids = _pooled_grids(
+        db, parameters, calibrate, train, competition_of, half_life
+    )
+    test_grids = _pooled_grids(db, parameters, test, train, competition_of, half_life)
+    reports = {}
+    validated = []
+    for market in markets:
+        config = fit_calibration(_pooled_records(calibration_grids, market))
+        records = _pooled_records(test_grids, market)
+        for record in records:
+            record["p"] = apply_calibration(record["raw"], record["market"], config)
+        report = probability_metrics(records)
+        report["baseline"] = probability_metrics(
+            [dict(r, p=r["baseline"]) for r in records]
+        )
+        report["market"] = probability_metrics(
+            [dict(r, p=r["market"]) for r in records if r["market"]]
+        )
+        report["loss_difference_95"] = paired_loss_interval(records)
+        report["market_loss_difference_95"] = paired_loss_interval(records, "market")
+        report["market_benchmark_n"] = report["market"]["n"]
+        for item in report["calibration"]:
+            if item["n"] >= 30:
+                config["lower_bins"].setdefault(item["selection"], {})[
+                    str(item["bin"])
+                ] = item["observed_95_interval"][0]
+        parameters["calibrations"][market] = config
+        interval = report["loss_difference_95"]
+        market_interval = report["market_loss_difference_95"]
+        if (
+            report["market"]["n"] >= settings.min_validation_matches
+            and market_interval
+        ):
+            benchmark = "passed" if market_interval[1] < 0 else "failed"
+        else:
+            benchmark = "unavailable"
+        report["market_benchmark"] = benchmark
+        if (
+            report["n"] >= settings.min_validation_matches
+            and interval
+            and interval[1] < 0
+            and (
+                benchmark == "passed"
+                or (
+                    benchmark == "unavailable"
+                    and not settings.promotion_require_market_benchmark
+                )
+            )
+        ):
+            validated.append(market)
+        reports[market] = report
+    fingerprint = hashlib.sha256(
+        repr([(r["id"], r["observation_ids"]) for r in rows]).encode()
+    ).hexdigest()
+    competitions = sorted({competition_of[r["id"]] for r in rows if r["id"] in competition_of})
+    metrics = {
+        "validated_markets": validated,
+        "markets": reports,
+        "dataset_hash": fingerprint,
+        "training_observation_ids": [i for r in train for i in r["observation_ids"]],
+        "fit_cutoff": fit_at.isoformat(),
+        "split_dates": [str(d) for d in boundaries],
+        "candidate_count": len(candidates),
+        "test_used_for_selection": False,
+        "training_scope": "pooled",
+        "pooled_competitions": competitions,
+        "pooled_half_life": half_life,
+        "evaluation_mode": "prospective",
+        "promotion_note": "Predictive validation does not establish profitable selection performance.",
+    }
+    artifacts = []
+    stamp = at.strftime("%Y%m%dT%H%M%S%f")
+    for competition in competitions:
+        artifact = ModelArtifact(
+            id=f"{family}-pooled-{competition}-{stamp}",
+            competition_id=competition,
+            family=family,
+            trained_at=at,
+            data_cutoff=max(r["available_at"] for r in rows),
+            parameters=parameters,
+            metrics=metrics,
+            promoted=False,
+        )
+        db.add(artifact)
+        artifacts.append(artifact)
+    db.commit()
+    return artifacts
+
+
+def train_missing(db, family="goals", budget_seconds=None, as_of=None):
+    """Fit and promote a model for competitions that still serve the baseline fallback.
+
+    Runs on the background worker under a wall-clock budget, so a start-up never waits
+    on a full sweep and a slow competition cannot starve the rest.
+    """
+    from sqlalchemy import func
+
+    budget = budget_seconds or settings.training_budget_seconds
+    started = time.monotonic()
+    promoted = {
+        artifact.competition_id
+        for artifact in db.query(ModelArtifact).filter(
+            ModelArtifact.family == family, ModelArtifact.promoted.is_(True)
+        )
+    }
+    counts = dict(
+        db.query(Match.competition_id, func.count(Match.id))
+        .filter(Match.status == "finished", Match.provider == "football-data")
+        .group_by(Match.competition_id)
+        .all()
+    )
+    outcome = {}
+    for competition, count in sorted(counts.items(), key=lambda item: -item[1]):
+        if competition in promoted or count < 150:
+            continue
+        if time.monotonic() - started > budget:
+            outcome[competition] = "skipped: training budget exhausted"
+            continue
+        try:
+            artifact = train_candidate(db, competition, family, as_of)
+            promote(db, artifact.id)
+            outcome[competition] = f"promoted {artifact.id}"
+        except (ValueError, OverflowError) as exc:
+            db.rollback()
+            outcome[competition] = f"not promoted: {exc}"
+    # A single league rarely resolves a small edge, so fall back to the pooled fit for
+    # whatever is still unserved. Only the markets it validated will be served.
+    target = DEFAULT_MARKETS[family][0]
+    served = {
+        artifact.competition_id
+        for artifact in db.query(ModelArtifact).filter(
+            ModelArtifact.family == family, ModelArtifact.promoted.is_(True)
+        )
+        if target in ((artifact.metrics or {}).get("validated_markets") or [target])
+    }
+    unserved = [
+        competition
+        for competition, count in counts.items()
+        if count >= 150 and competition not in served
+    ]
+    if not unserved:
+        return outcome
+    if time.monotonic() - started > budget:
+        outcome["pooled"] = "skipped: training budget exhausted"
+        return outcome
+    try:
+        artifacts = train_pooled(db, family, as_of)
+        markets = set()
+        for artifact in artifacts:
+            promote(db, artifact.id)
+            markets.update(artifact.metrics.get("validated_markets", []))
+        outcome["pooled"] = f"promoted {len(artifacts)} competitions for {sorted(markets)}"
+    except (ValueError, OverflowError) as exc:
+        db.rollback()
+        outcome["pooled"] = f"not promoted: {exc}"
+    return outcome
 
 
 def promote(db, artifact_id):

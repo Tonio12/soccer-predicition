@@ -17,7 +17,11 @@ router = APIRouter(prefix="/v1", tags=["phase7"])
 
 @router.get("/campaigns", response_model=list[CampaignOut])
 def get_campaigns(timeZone: str = Query(default="UTC"), db: Session = Depends(get_db)):
-    return [serialize_campaign(db, campaign, timeZone) for campaign in list_campaigns(db, time_zone=timeZone)]
+    from app.services import warmup
+
+    # While the start-up worker settles and fills days, serve stored campaigns.
+    campaigns = list_campaigns(db, time_zone=timeZone, refresh=not warmup.warming())
+    return [serialize_campaign(db, campaign, timeZone) for campaign in campaigns]
 
 
 @router.post("/campaigns", response_model=CampaignOut)

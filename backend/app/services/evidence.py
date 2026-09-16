@@ -1,9 +1,10 @@
 """Point-in-time observations; timestamps mean when this service knew a fact."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models import Match, ResultObservation, StatObservation
 
 
@@ -19,8 +20,23 @@ def now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def observe_result(db: Session, match: Match, at: datetime | None = None) -> None:
+def result_availability(match: Match, at: datetime | None = None) -> datetime:
+    """When the final score became public, which for archived seasons predates ingest.
+
+    A finished fixture's score is knowable once regulation time plus stoppage is done.
+    Dating a backfilled season from the ingest run instead makes every historical
+    result look like it arrived today, which hides it from chronological training.
+    """
     at = at or now_utc()
+    if match.status != "finished" or match.kickoff_utc is None:
+        return at
+    return min(
+        at, utc(match.kickoff_utc) + timedelta(minutes=settings.result_settle_minutes)
+    )
+
+
+def observe_result(db: Session, match: Match, at: datetime | None = None) -> None:
+    at = result_availability(match, at)
     previous = (
         db.query(ResultObservation)
         .filter_by(match_id=match.id)
@@ -57,6 +73,51 @@ def observe_existing_results(db: Session) -> int:
             count += 1
     db.flush()
     return count
+
+
+def backfill_result_availability(db: Session) -> int:
+    """Re-date archived results to when they were public, as append-only corrections.
+
+    Evidence tables reject updates, so a correction is a new observation carrying the
+    availability the score actually had. Without this, a backfilled season is invisible
+    to every chronological query and no model can be trained on it.
+    """
+    latest: dict[str, tuple[Match, datetime]] = {}
+    for observation, match in (
+        db.query(ResultObservation, Match)
+        .join(Match, Match.id == ResultObservation.match_id)
+        .filter(
+            Match.status == "finished",
+            ResultObservation.status == "finished",
+            ResultObservation.is_demo.is_(False),
+            ResultObservation.home_score.isnot(None),
+            ResultObservation.away_score.isnot(None),
+        )
+        .order_by(ResultObservation.available_at)
+    ):
+        earliest = latest.get(match.id)
+        available = utc(observation.available_at)
+        if not earliest or available < earliest[1]:
+            latest[match.id] = (match, available)
+    corrected = 0
+    for match, available in latest.values():
+        settled = result_availability(match)
+        if available <= settled or match.home_score is None or match.away_score is None:
+            continue
+        db.add(
+            ResultObservation(
+                match_id=match.id,
+                available_at=settled,
+                source=f"{match.provider}-archive",
+                status="finished",
+                home_score=match.home_score,
+                away_score=match.away_score,
+                is_demo=False,
+            )
+        )
+        corrected += 1
+    db.flush()
+    return corrected
 
 
 def results_as_of(

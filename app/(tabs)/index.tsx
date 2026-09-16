@@ -11,7 +11,7 @@ import { color, editorial, layout, radius, space } from '@/src/theme/tokens';
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { campaign, usingDemo } = useCatalog();
+  const { campaign, usingDemo, loading } = useCatalog();
   const { timeZone, plan } = useSettings();
   const date = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone }).format(new Date());
   return <Screen showDemoBanner={false} showOfflineBanner={false} maxWidth={editorial.columnMax}>
@@ -30,7 +30,7 @@ export default function HomeScreen() {
       </View>
       <Image source={require('../../assets/images/matchday-stadium.png')} accessibilityLabel="An empty football stadium at sunrise" style={styles.hero} resizeMode="cover" />
       <DailyCombination />
-      <CampaignSummary demo={usingDemo} campaign={campaign} />
+      <CampaignSummary demo={usingDemo} campaign={campaign} loading={loading} />
       <Text variant="caption" tone="muted" style={styles.disclaimer}>Predictions are estimates, not guarantees.</Text>
     </View>
   </Screen>;

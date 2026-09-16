@@ -51,6 +51,22 @@ export function MatchCardSkeleton() {
   );
 }
 
+export function CampaignCardSkeleton() {
+  return (
+    <View style={styles.panel}>
+      <Skeleton width="55%" height={20} />
+      <Skeleton width="35%" height={12} />
+      <View style={styles.row}>
+        <Skeleton width={space[40]} height={space[40]} />
+        <Skeleton width={space[40]} height={space[40]} />
+        <Skeleton width={space[40]} height={space[40]} />
+      </View>
+      <Skeleton width="100%" height={space[48]} />
+      <Skeleton width="100%" height={space[48]} />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   block: {
     backgroundColor: color.bg.elevated,
@@ -61,6 +77,14 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     gap: space[8],
     paddingVertical: space[12],
+  },
+  panel: {
+    backgroundColor: color.bg.surface,
+    borderColor: color.border.subtle,
+    borderRadius: radius.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: space[12],
+    padding: space[16],
   },
   row: {
     alignItems: 'center',

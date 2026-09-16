@@ -39,9 +39,13 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
   const [source, setSource] = useState('live');
   const offlineNotice = useRef(false);
   const loadRef = useRef<() => void>(() => undefined);
+  // The first load happens while the API may still be starting, so it reports
+  // failure inline rather than interrupting with a toast.
+  const firstLoadDone = useRef(false);
 
   const load = useCallback(() => {
     const controller = new AbortController();
+    const announceFailure = firstLoadDone.current;
     setLoading(true);
     setError(null);
 
@@ -55,15 +59,19 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
         setLastUpdated(new Date().toISOString());
         setError(null);
         setLoading(false);
+        firstLoadDone.current = true;
       })
       .catch((err: unknown) => {
         if (err instanceof Error && err.name === 'AbortError') return;
         setError("Couldn't load the latest matches");
         setLoading(false);
-        showToast("Couldn't load the latest matches", {
-          tone: 'error',
-          action: { label: 'Retry', onPress: () => loadRef.current() },
-        });
+        firstLoadDone.current = true;
+        if (announceFailure) {
+          showToast("Couldn't load the latest matches", {
+            tone: 'error',
+            action: { label: 'Retry', onPress: () => loadRef.current() },
+          });
+        }
       });
 
     return controller;

@@ -1,10 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.db import get_db
+from app.db import SessionLocal, get_db
 from app.models import Match
 from app.schemas import CatalogOut, MatchBundleOut
-from app.services.apifootball import ingest_api_football_odds
+from app.services import warmup
 from app.services.campaigns import (
     current_stake,
     get_active_campaign,
@@ -12,7 +12,6 @@ from app.services.campaigns import (
     serialize_campaign,
 )
 from app.services.catalog import assemble_bundle, list_bundles
-from app.services.ingest import refresh_live_snapshot
 from app.services.poisson import refresh_upcoming_predictions
 
 router = APIRouter(prefix="/v1", tags=["matches"])
@@ -25,13 +24,10 @@ def get_matches(
     timeZone: str = Query(default="UTC"),
     db: Session = Depends(get_db),
 ):
-    refresh_live_snapshot(db)
-    refresh_upcoming_predictions(db)
-    ingest_api_football_odds(db)
-    from app.services.markets import refresh_extra_markets
-
-    refresh_extra_markets(db)
-    list_campaigns(db, time_zone=timeZone)
+    # Provider collection runs on the background worker so this answers from
+    # stored fixtures and prices instead of waiting on the upstream feeds.
+    warmup.refresh_async(SessionLocal)
+    list_campaigns(db, time_zone=timeZone, refresh=not warmup.warming())
     campaign = get_active_campaign(db)
     bundles = list_bundles(db, competition=competition, status=status)
     using_demo = (

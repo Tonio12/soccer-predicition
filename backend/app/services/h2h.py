@@ -434,6 +434,43 @@ def meeting_hits_selection(
     return None
 
 
+def recent_meetings(meetings: list[dict]) -> list[dict]:
+    """Drop meetings too old to describe the current teams.
+
+    Barcelona v Racing Santander is the motivating case: Racing spent over a
+    decade outside the division, so four of its five stored meetings are from
+    2010–2012 and say nothing about how these squads score now.
+    """
+    cutoff = now_utc() - timedelta(days=settings.h2h_max_age_days)
+    fresh = []
+    for meeting in meetings:
+        raw = meeting.get("kickoffUtc")
+        if not raw:
+            continue
+        try:
+            kickoff = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            continue
+        if utc(kickoff) >= cutoff:
+            fresh.append(meeting)
+    return fresh
+
+
+def smoothed_rates(rates: dict[str, float], usable: int) -> dict[str, float]:
+    """Laplace-smooth observed frequencies before they are used as a prior.
+
+    Five unanimous meetings are strong evidence, not proof. Without this a
+    5-from-5 record produces a prior of exactly 1.0, and the blend below can
+    then report a certainty the sample cannot support.
+    """
+    outcomes = len(rates)
+    if usable <= 0 or outcomes == 0:
+        return dict(rates)
+    return {
+        key: (value * usable + 1.0) / (usable + outcomes) for key, value in rates.items()
+    }
+
+
 def empirical_rates(
     meetings: list[dict], market: str, context: dict | None = None
 ) -> tuple[dict[str, float], int] | None:
@@ -445,7 +482,7 @@ def empirical_rates(
     outcomes = list(spec.outcomes)
     counts = {key: 0 for key in outcomes}
     usable = 0
-    for meeting in meetings[:H2H_LAST]:
+    for meeting in recent_meetings(meetings)[:H2H_LAST]:
         counted = False
         for selection in outcomes:
             hit = meeting_hits_selection(meeting, market, selection, context)
@@ -517,7 +554,14 @@ def blend_probabilities(
     market: str,
     context: dict | None = None,
 ) -> tuple[dict[str, float], dict | None]:
-    """Mix model odds with H2H frequencies and cap selections that contradict H2H."""
+    """Shrink model probabilities toward recent H2H frequencies.
+
+    The meetings are a residual on top of the team sample, so they move a
+    probability by a bounded weight and never replace it. A selection that
+    fights the record is reported through `conflict`, which the selection gate
+    uses to withhold it — the probability itself stays honest rather than being
+    pinned to the H2H frequency.
+    """
     rates = empirical_rates(meetings, market, context)
     if not rates:
         return dict(model_probs), None
@@ -525,39 +569,23 @@ def blend_probabilities(
     weight = min(settings.h2h_blend_max_weight, usable / (usable + 3.0))
     tip = max(model_probs, key=model_probs.get)
     conflict = conflicting_selection(meetings, market, tip, context)
-    if conflict:
-        weight = max(weight, 0.8)
+    prior_probs = smoothed_rates(h2h_probs, usable)
 
     blended = {}
     for key, value in model_probs.items():
-        prior = h2h_probs.get(key, 1.0 / len(model_probs))
+        prior = prior_probs.get(key, 1.0 / len(model_probs))
         blended[key] = (1.0 - weight) * value + weight * prior
-
-    if conflict:
-        capped = h2h_probs.get(tip, 0.0)
-        if blended.get(tip, 0.0) > capped:
-            blended[tip] = capped
 
     total = sum(blended.values())
     if total <= 0:
         return dict(model_probs), conflict
     normalized = {key: value / total for key, value in blended.items()}
-    if conflict and normalized.get(tip, 0.0) > h2h_probs.get(tip, 0.0) + 1e-9:
-        normalized[tip] = h2h_probs[tip]
-        remainder = 1.0 - normalized[tip]
-        others = [key for key in normalized if key != tip]
-        other_total = sum(normalized[key] for key in others)
-        if others and other_total > 0:
-            for key in others:
-                normalized[key] = remainder * (normalized[key] / other_total)
-        elif others:
-            share = remainder / len(others)
-            for key in others:
-                normalized[key] = share
     evidence = {
         "meetings": usable,
         "weight": round(weight, 3),
         "rates": {key: round(value, 3) for key, value in h2h_probs.items()},
+        "blendRates": {key: round(value, 3) for key, value in prior_probs.items()},
+        "windowDays": settings.h2h_max_age_days,
         "conflict": conflict,
     }
     return normalized, evidence

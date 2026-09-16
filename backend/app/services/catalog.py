@@ -1,8 +1,8 @@
 from datetime import datetime, timedelta, timezone
 import math
 
-from sqlalchemy import and_, or_
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy import and_, func, or_
+from sqlalchemy.orm import Session, aliased, joinedload, selectinload
 
 from app.models import BoycottLog, Forecast, Match, MatchStat, MarketSelection, StatObservation
 from app.modeling.training import DEFAULT_MARKETS
@@ -52,10 +52,10 @@ def _iso(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _bookmaker_odds(db: Session, match: Match) -> BookmakerOddsOut | None:
+def _bookmaker_odds(match: Match, batches: dict) -> BookmakerOddsOut | None:
     if match.status != "scheduled":
         return None
-    for (book, market), quotes in latest_batches(db, match.id).items():
+    for (book, market), quotes in batches.items():
         if market == "1x2":
             return BookmakerOddsOut(
                 book=book,
@@ -384,21 +384,31 @@ def _evidence_layers_out(db: Session, match: Match) -> EvidenceLayersOut | None:
 
 
 def _latest_forecasts(db: Session, match_id: str):
-    rows = (
-        db.query(Forecast)
+    # The ledger keeps every forecast ever written, so rank in the database rather
+    # than loading a fixture's whole history to pick one row per market.
+    ranked = (
+        db.query(
+            Forecast,
+            func.row_number()
+            .over(
+                partition_by=Forecast.market,
+                order_by=(Forecast.generated_at.desc(), Forecast.id.desc()),
+            )
+            .label("rank"),
+        )
         .filter(Forecast.match_id == match_id, Forecast.generated_at <= now_utc())
-        .order_by(Forecast.generated_at.desc(), Forecast.id.desc())
-        .all()
+        .subquery()
     )
-    latest = {}
-    for row in rows:
-        latest.setdefault(row.market, row)
-    return latest
+    newest = aliased(Forecast, ranked)
+    return {
+        row.market: row
+        for row in db.query(newest).filter(ranked.c.rank == 1).all()
+    }
 
 
-def _selection_candidates(db: Session, match: Match, markets: set[str]) -> list[CandidateOut]:
-    at = now_utc()
-    batches = latest_batches(db, match.id, at)
+def _selection_candidates(
+    db: Session, match: Match, markets: set[str], at, batches: dict
+) -> list[CandidateOut]:
     published = {
         (row.market, row.side)
         for row in db.query(MarketSelection).filter(
@@ -462,15 +472,15 @@ def _selection_candidates(db: Session, match: Match, markets: set[str]) -> list[
     return out
 
 
-def _candidates(db: Session, match: Match) -> list[CandidateOut]:
-    return _selection_candidates(db, match, CANONICAL_MARKETS)[:12]
+def _candidates(db: Session, match: Match, at, batches: dict) -> list[CandidateOut]:
+    return _selection_candidates(db, match, CANONICAL_MARKETS, at, batches)[:12]
 
 
-def _headline_pick(db: Session, match: Match) -> HeadlinePickOut | None:
+def _headline_pick(db: Session, match: Match, at, batches: dict) -> HeadlinePickOut | None:
     """Most likely priced selection across every supported market for this fixture."""
     priced = [
         item
-        for item in _selection_candidates(db, match, HEADLINE_MARKETS)
+        for item in _selection_candidates(db, match, HEADLINE_MARKETS, at, batches)
         if item.status in {"priced", "published"}
     ]
     if not priced:
@@ -489,6 +499,9 @@ def _headline_pick(db: Session, match: Match) -> HeadlinePickOut | None:
 
 
 def assemble_bundle(db: Session, match: Match, compact: bool = False) -> MatchBundleOut:
+    # One batch read per fixture: every helper below works from the same prices.
+    at = now_utc()
+    batches = latest_batches(db, match.id, at)
     home = match.home_team
     away = match.away_team
     competition = match.competition
@@ -540,7 +553,7 @@ def assemble_bundle(db: Session, match: Match, compact: bool = False) -> MatchBu
     head_to_head = None
     evidence_layers = None
     candidates: list[CandidateOut] = []
-    headline = _headline_pick(db, match)
+    headline = _headline_pick(db, match, at, batches)
 
     if not compact:
         stats = [
@@ -596,7 +609,7 @@ def assemble_bundle(db: Session, match: Match, compact: bool = False) -> MatchBu
         projections = _sample_projections(db, match)
         head_to_head = _head_to_head_out(db, match)
         evidence_layers = _evidence_layers_out(db, match)
-        candidates = _candidates(db, match)
+        candidates = _candidates(db, match, at, batches)
         home_form = _form(db, match.home_team_id, before)
         away_form = _form(db, match.away_team_id, before)
         for row in (
@@ -670,7 +683,7 @@ def assemble_bundle(db: Session, match: Match, compact: bool = False) -> MatchBu
         prediction=None if invalid else prediction,
         probabilitiesInvalid=invalid,
         withheldReason=withheld_copy,
-        bookmakerOdds=_bookmaker_odds(db, match),
+        bookmakerOdds=_bookmaker_odds(match, batches),
         homeForm=home_form,
         awayForm=away_form,
         stats=stats,

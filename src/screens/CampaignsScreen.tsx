@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { deleteCampaign, fetchCampaigns, restoreCampaign, stopCampaign } from '@/src/api/client';
@@ -11,6 +11,7 @@ import { Icon } from '@/src/components/ui/Icon';
 import { Screen } from '@/src/components/ui/Screen';
 import { SegmentedTabs } from '@/src/components/ui/SegmentedTabs';
 import { Sheet } from '@/src/components/ui/Sheet';
+import { CampaignCardSkeleton } from '@/src/components/ui/Skeleton';
 import { Text } from '@/src/components/ui/Text';
 import { useToast } from '@/src/components/ui/Toast';
 import { campaignTitle, isLiveCampaign } from '@/src/lib/campaign';
@@ -26,6 +27,7 @@ export default function CampaignsScreen() {
   const { timeZone, isPro } = useSettings();
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [nonce, setNonce] = useState(0);
   const [tab, setTab] = useState<'active' | 'history'>('active');
   const [composerOpen, setComposerOpen] = useState(false);
@@ -37,6 +39,7 @@ export default function CampaignsScreen() {
   const [restoringId, setRestoringId] = useState<string | null>(null);
 
   const [actionsCampaignId, setActionsCampaignId] = useState<string | null>(null);
+  const loadedOnce = useRef(false);
 
   const retry = useCallback(() => {
     setLoading(true);
@@ -54,18 +57,27 @@ export default function CampaignsScreen() {
       return;
     }
     const controller = new AbortController();
+    // The opening fetch shows its own loading and error states, so only a
+    // manual retry or refresh raises a toast.
+    const announceFailure = loadedOnce.current;
+    setLoadError(false);
     fetchCampaigns(controller.signal, timeZone)
       .then((payload) => {
         setCampaigns(payload);
         setLoading(false);
+        loadedOnce.current = true;
       })
       .catch((err: unknown) => {
         if (err instanceof Error && err.name === 'AbortError') return;
         setLoading(false);
-        showToast("Couldn't load campaigns", {
-          tone: 'error',
-          action: { label: 'Retry', onPress: retry },
-        });
+        setLoadError(true);
+        loadedOnce.current = true;
+        if (announceFailure) {
+          showToast("Couldn't load campaigns", {
+            tone: 'error',
+            action: { label: 'Retry', onPress: retry },
+          });
+        }
       });
     return () => controller.abort();
   }, [isPro, nonce, retry, showToast, timeZone]);
@@ -118,9 +130,19 @@ export default function CampaignsScreen() {
           body="Create a campaign with a combined-odds target and a run length. Daily still shows compiled bookmaker prices on every match."
         />
       ) : loading ? (
-        <Text variant="body" tone="secondary">
-          Loading campaigns…
-        </Text>
+        <View style={styles.stack}>
+          <Text variant="bodySmall" tone="secondary">
+            Loading your campaigns and settling finished days…
+          </Text>
+          <CampaignCardSkeleton />
+          <CampaignCardSkeleton />
+        </View>
+      ) : loadError && campaigns.length === 0 ? (
+        <EmptyState
+          title="Campaigns aren’t loading"
+          body="The prediction service didn’t answer. Just after a restart it spends a moment collecting fixtures and prices, so this can need a second try."
+          action={<Button label="Try again" onPress={retry} />}
+        />
       ) : (
         <View style={styles.stack}>
           <SegmentedTabs

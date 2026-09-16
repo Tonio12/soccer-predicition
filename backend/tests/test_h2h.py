@@ -38,15 +38,41 @@ def test_empirical_under_15_from_last_meetings():
     assert rates["over"] == 0.4
 
 
-def test_blend_caps_over_when_h2h_is_mostly_under():
+def test_blend_shrinks_over_toward_h2h_without_pinning_it():
     meetings = _meetings(1, 0, 1, 3, 2)
     blended, evidence = blend_probabilities(
         {"over": 0.82, "under": 0.18}, meetings, "goals_ou_1.5"
     )
     assert evidence is not None
     assert evidence["conflict"]["selection"] == "over"
-    assert blended["over"] == 0.4
-    assert blended["under"] == 0.6
+    # Shrunk toward the record, but the team sample still counts: the result
+    # sits between the model's 0.82 and the observed 0.4.
+    assert 0.4 < blended["over"] < 0.82
+    assert abs(sum(blended.values()) - 1.0) < 1e-9
+
+
+def test_unanimous_meetings_never_produce_certainty():
+    """Barcelona v Racing: five straight unders must not imply under is certain."""
+    meetings = _meetings(2, 2, 3, 3, 3)
+    blended, evidence = blend_probabilities(
+        {"over": 0.5646, "under": 0.4354}, meetings, "goals_ou_3.5"
+    )
+    assert evidence["rates"] == {"over": 0.0, "under": 1.0}
+    assert 0 < blended["over"] < blended["under"] < 1
+    assert blended["over"] > 0.1
+
+
+def test_stale_meetings_do_not_inform_the_layer():
+    """Four meetings from 2010–2012 plus one recent leaves too small a sample."""
+    meetings = _meetings(2, 3, 3, 3)
+    for index, meeting in enumerate(meetings):
+        meeting["kickoffUtc"] = f"201{index}-05-01T00:00:00Z"
+    meetings.append(_meetings(2)[0])
+    assert empirical_rates(meetings, "goals_ou_3.5") is None
+    probs = {"over": 0.5646, "under": 0.4354}
+    blended, evidence = blend_probabilities(probs, meetings, "goals_ou_3.5")
+    assert evidence is None
+    assert blended == probs
 
 
 def test_1x2_uses_h2h_when_one_side_dominates():
@@ -177,7 +203,7 @@ def test_apply_evidence_layers_records_gates(db, monkeypatch):
         sufficient_data=True,
     )
     assert layers["gates"]["h2hConflictSelection"] == "over"
-    assert probs["over"] == 0.4
+    assert 0.4 < probs["over"] < 0.82
     assert layers["h2h"]["applied"] is True
 
 

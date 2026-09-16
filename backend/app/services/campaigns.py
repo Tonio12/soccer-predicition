@@ -606,17 +606,20 @@ def fill_campaign(
     return advanced
 
 
-def list_campaigns(db: Session, time_zone: str = "UTC") -> list[Campaign]:
+def list_campaigns(
+    db: Session, time_zone: str = "UTC", refresh: bool = True
+) -> list[Campaign]:
     # Pull latest regulation-time scores, then settle published legs against them.
     from app.services.evidence import observe_existing_results
     from app.services.ingest import refresh_live_snapshot
 
-    refresh_live_snapshot(db)
-    observe_existing_results(db)
-    settle_campaigns(db)
-    db.commit()
-    for campaign in list_active_campaigns(db):
-        advance_campaign(db, campaign, time_zone)
+    if refresh:
+        refresh_live_snapshot(db)
+        observe_existing_results(db)
+        settle_campaigns(db)
+        db.commit()
+        for campaign in list_active_campaigns(db):
+            advance_campaign(db, campaign, time_zone)
     return (
         db.query(Campaign)
         .options(

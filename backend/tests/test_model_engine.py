@@ -153,6 +153,109 @@ def test_average_team_baseline_preserves_home_advantage():
     assert baseline(rows, at, "a", "b") == pytest.approx((1.45, 1.15))
 
 
+def test_league_target_stops_a_strong_team_inflating_its_opponent():
+    """A fixture sample's own mean is lifted by the stronger side's scoring.
+
+    Shrinking toward it credits the weak team with goals the strong team scored,
+    which flattens the mismatch. A competition mean is not moved by either team.
+    """
+    at = now_utc()
+    rows = [
+        dict(home="a", away="b", home_value=4, away_value=0, kickoff=at - timedelta(days=i))
+        for i in range(1, 7)
+    ] + [
+        dict(home="b", away="a", home_value=0, away_value=3, kickoff=at - timedelta(days=i))
+        for i in range(7, 13)
+    ]
+    paired = baseline(rows, at, "a", "b")
+    league = baseline(rows, at, "a", "b", league=(1.5, 1.1))
+    assert league[1] < paired[1]
+    home_paired = market_probabilities(score_grid(*paired), "1x2")["home"]
+    home_league = market_probabilities(score_grid(*league), "1x2")["home"]
+    assert home_league > home_paired
+
+
+def test_result_availability_dates_an_archived_score_from_the_fixture():
+    from app.config import settings
+    from app.services.evidence import result_availability
+
+    at = now_utc()
+    old = SimpleNamespace(status="finished", kickoff_utc=at - timedelta(days=200))
+    settled = result_availability(old, at)
+    assert settled == old.kickoff_utc + timedelta(minutes=settings.result_settle_minutes)
+    # A match that has only just ended is dated when this service saw it.
+    fresh = SimpleNamespace(status="finished", kickoff_utc=at - timedelta(minutes=100))
+    assert result_availability(fresh, at) == at
+    live = SimpleNamespace(status="live", kickoff_utc=at - timedelta(minutes=30))
+    assert result_availability(live, at) == at
+
+
+def test_archive_corrections_expose_history_to_chronological_queries(db):
+    from app.modeling.data import training_rows
+    from app.services.evidence import backfill_result_availability
+
+    history(db, late=True)
+    at = now_utc()
+    assert training_rows(db, at - timedelta(days=10), "league") == []
+    assert backfill_result_availability(db) == 40
+    db.commit()
+    assert len(training_rows(db, at - timedelta(days=10), "league")) > 20
+    # Corrections are append-only and settle after one pass.
+    assert backfill_result_availability(db) == 0
+
+
+def test_a_partly_validated_model_does_not_inherit_the_markets_it_lost(db):
+    """A pooled fit can win the match result and lose the goal totals."""
+    from app.models import ModelArtifact
+    from app.services.poisson import make_forecast
+
+    history(db, n=40)
+    at = now_utc()
+    db.add(
+        ModelArtifact(
+            id="pooled-test",
+            competition_id="league",
+            family="goals",
+            trained_at=at - timedelta(seconds=1),
+            data_cutoff=at - timedelta(seconds=1),
+            parameters={
+                "kind": "poisson",
+                "intercept": 0.2,
+                "home_advantage": 0.2,
+                "attack": {"a": 0.1, "b": -0.1},
+                "defence": {"a": -0.1, "b": 0.1},
+                "coefficients": {},
+                "rho": 0.0,
+                "alpha": 0.0,
+                "calibrations": {},
+            },
+            metrics={"validated_markets": ["1x2"]},
+            promoted=True,
+        )
+    )
+    db.commit()
+    match = db.get(Match, "future")
+    assert make_forecast(db, match, "1x2", now_utc()).artifact_id == "pooled-test"
+    assert make_forecast(db, match, "btts", now_utc()).artifact_id is None
+
+
+def test_market_anchor_pulls_probabilities_toward_the_consensus():
+    from app.services.poisson import calibrated_probabilities
+
+    raw = {"home": 0.60, "draw": 0.20, "away": 0.20}
+    consensus = {"home": 0.90, "draw": 0.07, "away": 0.03}
+    anchored = calibrated_probabilities(raw, consensus, None, anchor=0.25)
+    assert anchored["home"] == pytest.approx(0.675)
+    assert sum(anchored.values()) == pytest.approx(1)
+    # Without a price there is nothing to anchor to.
+    assert calibrated_probabilities(raw, None, None, anchor=0.25) == raw
+    # A fitted weight is never reduced by the floor.
+    fitted = calibrated_probabilities(
+        raw, consensus, {"market_weight": 0.5, "temperature": 1.0}, anchor=0.25
+    )
+    assert fitted["home"] == pytest.approx(0.75)
+
+
 def test_campaign_uses_more_high_probability_picks_instead_of_low_probability_pair():
     def pick(i, p, odds, book="Bet365"):
         return SlipPick(
@@ -429,6 +532,8 @@ def test_new_campaign_starts_at_day_one_for_higher_target(db):
     at = now_utc()
     today = today_key("UTC")
     tomorrow = _shift_day(today, 1)
+    if (at + timedelta(minutes=100)).strftime("%Y-%m-%d") != today:
+        pytest.skip("the scenario needs two kickoffs left in the UTC day")
 
     def place(match_id, kickoff, home_odds):
         match = fixture(db, match_id, offset=1)

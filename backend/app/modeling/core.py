@@ -106,8 +106,17 @@ def fit_model(
         if kind == "dixon_coles"
         else (0, 0)
     ]
+    # A pooled fit carries hundreds of team ratings, where the budget that suits a
+    # single competition stops the optimiser short of convergence.
     fitted = minimize(
-        objective, initial, method="L-BFGS-B", bounds=bounds, options={"maxiter": 500}
+        objective,
+        initial,
+        method="L-BFGS-B",
+        bounds=bounds,
+        options={
+            "maxiter": max(500, 10 * len(initial)),
+            "maxfun": max(15000, 60 * len(initial)),
+        },
     )
     if not fitted.success or not math.isfinite(fitted.fun):
         raise ValueError(f"Model fitting failed: {fitted.message}")
@@ -189,13 +198,21 @@ def market_probabilities(grid, market):
     return {"over": over, "under": 1 - over}
 
 
-def baseline(rows, cutoff, home, away, half_life=180, prior=8):
-    """Venue-normalized baseline: league-average teams reproduce league-average means."""
+def baseline(rows, cutoff, home, away, half_life=180, prior=8, league=None):
+    """Venue-normalized baseline: league-average teams reproduce league-average means.
+
+    `league` is the competition-wide (home, away) mean to shrink toward. Falling back
+    to the sample mean shrinks each side toward the other team it is being compared
+    with, which flattens mismatches.
+    """
     w = weights(rows, cutoff, half_life)
     if not len(rows) or w.sum() <= 0:
         return None
-    lg_h = max(0.1, float(np.average([r["home_value"] for r in rows], weights=w)))
-    lg_a = max(0.1, float(np.average([r["away_value"] for r in rows], weights=w)))
+    if league:
+        lg_h, lg_a = (max(0.1, float(value)) for value in league)
+    else:
+        lg_h = max(0.1, float(np.average([r["home_value"] for r in rows], weights=w)))
+        lg_a = max(0.1, float(np.average([r["away_value"] for r in rows], weights=w)))
 
     def rate(team, venue, field, league):
         items = [(r, weight) for r, weight in zip(rows, w) if r[venue] == team]

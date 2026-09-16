@@ -3,12 +3,15 @@
 import time
 from datetime import timedelta
 
+import numpy as np
+
 from app.config import settings
 from app.modeling.core import (
     baseline,
     expected_counts,
     market_probabilities,
     score_grid,
+    weights,
 )
 from app.modeling.data import feature_values, match_sample, training_rows
 from app.modeling.features import features_as_of
@@ -39,10 +42,17 @@ def p_over_goals(lambda_home, lambda_away, line):
     return probabilities["over"]
 
 
-def _promoted_artifact(db, match, family, at, demo):
+def _promoted_artifact(db, match, family, at, demo, market=None):
+    """Newest promoted model that is entitled to serve this market.
+
+    A pooled fit can win the match result while losing the goal totals, so a market
+    a model measurably lost does not inherit it. A model promoted with no prospective
+    validation at all, such as one evaluated on reconstructed history, still serves;
+    its forecasts are labelled unvalidated instead.
+    """
     if demo:
         return None
-    return (
+    candidates = (
         db.query(ModelArtifact)
         .filter(
             ModelArtifact.competition_id == match.competition_id,
@@ -52,8 +62,14 @@ def _promoted_artifact(db, match, family, at, demo):
             ModelArtifact.data_cutoff < at,
         )
         .order_by(ModelArtifact.trained_at.desc())
-        .first()
     )
+    if market is None:
+        return candidates.first()
+    for artifact in candidates:
+        validated = (artifact.metrics or {}).get("validated_markets") or []
+        if not validated or market in validated:
+            return artifact
+    return None
 
 
 def _context(db, match, family, at, demo):
@@ -71,6 +87,31 @@ def _serving_sample(db, match, family, at, demo):
     cache = db.info.setdefault("fixture_samples", {})
     if key not in cache:
         cache[key] = match_sample(db, match, at, family, demo=demo)
+    return cache[key]
+
+
+def league_means(db, match, family, at, demo):
+    """Competition-wide (home, away) means to shrink team rates toward.
+
+    None when the competition has too few observed matches to be a better anchor
+    than the fixture sample itself.
+    """
+    key = (match.competition_id, family, at.isoformat(), demo)
+    cache = db.info.setdefault("league_means", {})
+    if key not in cache:
+        rows = training_rows(db, at, match.competition_id, family, demo)
+        if len(rows) < settings.baseline_league_min_matches:
+            cache[key] = None
+        else:
+            w = weights(rows, at, settings.prediction_half_life_days)
+            cache[key] = (
+                (
+                    float(np.average([r["home_value"] for r in rows], weights=w)),
+                    float(np.average([r["away_value"] for r in rows], weights=w)),
+                )
+                if w.sum() > 0
+                else None
+            )
     return cache[key]
 
 
@@ -112,13 +153,16 @@ def expected_goals(db, match, as_of=None):
         match.home_team_id,
         match.away_team_id,
         settings.prediction_half_life_days,
+        league=league_means(db, match, "goals", at, demo),
     )
 
 
-def calibrated_probabilities(raw, market, calibration):
-    if not calibration:
+def calibrated_probabilities(raw, market, calibration, anchor=0.0):
+    """Temperature and market blend. `anchor` is the floor on the market weight."""
+    if not calibration and not (anchor and market):
         return dict(raw)
-    alpha = calibration.get("market_weight", 0.0) if market else 0.0
+    calibration = calibration or {}
+    alpha = max(calibration.get("market_weight", 0.0), anchor) if market else 0.0
     temperature = calibration.get("temperature", 1.0)
     mixed = {
         k: (1 - alpha) * v + alpha * market[k] if market else v for k, v in raw.items()
@@ -139,7 +183,7 @@ def make_forecast(db, match, market, at, batches=None):
     demo = match.provider == "bootstrap"
     sample = _serving_sample(db, match, family, at, demo)
     rows = sample["rows"]
-    artifact = _promoted_artifact(db, match, family, at, demo)
+    artifact = _promoted_artifact(db, match, family, at, demo, market)
     # Live product counts only this fixture's team sample, never the league archive.
     if family == "goals":
         counts = [
@@ -185,6 +229,7 @@ def make_forecast(db, match, market, at, batches=None):
                 match.home_team_id,
                 match.away_team_id,
                 settings.prediction_half_life_days,
+                league=league_means(db, match, family, at, demo),
             )
             rho = alpha = 0.0
         if not rich:
@@ -196,7 +241,10 @@ def make_forecast(db, match, market, at, batches=None):
     calibration = (
         artifact.parameters.get("calibrations", {}).get(market) if artifact else None
     )
-    probabilities = calibrated_probabilities(raw, implied, calibration)
+    # A liquid pre-match price carries information the fixture sample cannot hold.
+    anchor = settings.market_anchor_weight if implied else 0.0
+    fitted_weight = (calibration or {}).get("market_weight", 0.0) if implied else 0.0
+    probabilities = calibrated_probabilities(raw, implied, calibration, anchor)
     from app.services.evidence_layers import apply_evidence_layers
 
     probabilities, layers = apply_evidence_layers(
@@ -275,6 +323,11 @@ def make_forecast(db, match, market, at, batches=None):
             "distribution": "baseline_poisson"
             if not artifact
             else artifact.parameters["kind"],
+            "market_anchor": {
+                "weight": max(anchor, fitted_weight),
+                "fitted": fitted_weight > 0,
+                "consensus": implied,
+            },
             "layers": layers,
             "head_to_head": h2h_evidence,
             "h2h_conflict_selection": conflict_selection,
@@ -398,6 +451,7 @@ def refresh_predictions(db, is_demo=False, full=False, match_ids=None):
     at = now_utc()
     db.info["model_context"] = {}
     db.info["fixture_samples"] = {}
+    db.info["league_means"] = {}
     observe_existing_results(db)
     count = 0
     matches = (

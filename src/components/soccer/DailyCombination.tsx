@@ -14,7 +14,7 @@ import { combinationHeading, marketTitle, resolveCombination, selectionLabel } f
 
 export function DailyCombination({ expanded = false }: { expanded?: boolean }) {
   const router = useRouter();
-  const { bundles, stakeDouble, campaign, loading, usingDemo } = useCatalog();
+  const { bundles, stakeDouble, campaign, loading, error, reload, usingDemo } = useCatalog();
   const { timeZone } = useSettings();
   const { isSaved, toggleSaved } = useSaved();
   const combination = resolveCombination(stakeDouble, bundles);
@@ -23,31 +23,41 @@ export function DailyCombination({ expanded = false }: { expanded?: boolean }) {
   const dayIndex = stakeDouble?.campaignDayIndex;
   const dayCount = stakeDouble?.campaignDays;
 
+  const unreachable = Boolean(error) && !loading && !campaign && bundles.length === 0;
+
   if (!combination) return (
     <View style={styles.card}>
       <View style={styles.section}>
-        <Text variant="h2">{campaign ? heading : 'No campaign yet'}</Text>
+        <Text variant="h2">
+          {loading ? 'Loading today' : unreachable ? 'Nothing loaded yet' : campaign ? heading : 'No campaign yet'}
+        </Text>
         <Text tone="secondary">
           {loading
             ? 'Finding selections…'
-            : !campaign
-              ? 'Create a campaign to build a daily combination from bookmaker prices.'
-              : lookingAhead
-                ? 'Tomorrow’s combination is building from that day’s bookmaker prices.'
-                : stakeDouble?.status === 'complete'
-                  ? 'This day’s fixtures have finished.'
-                  : 'No eligible combination yet for this day.'}
+            : unreachable
+              ? 'The prediction service didn’t answer, so no saved campaign or prices are on screen.'
+              : !campaign
+                ? 'Create a campaign to build a daily combination from bookmaker prices.'
+                : lookingAhead
+                  ? 'Tomorrow’s combination is building from that day’s bookmaker prices.'
+                  : stakeDouble?.status === 'complete'
+                    ? 'This day’s fixtures have finished.'
+                    : 'No eligible combination yet for this day.'}
         </Text>
         <Text variant="bodySmall" tone="secondary">
           {loading
-            ? 'Loading the latest catalog and market prices.'
-            : !campaign
-              ? 'Choose a combined-odds target and how many days to run. Today and tomorrow stay open so the next slip can fill from live bookmaker prices.'
-              : lookingAhead
-                ? `Day ${dayIndex ?? 2} of ${dayCount ?? campaign.days} is available from tomorrow’s fixtures and prices.`
-                : 'A combination appears when enough remaining matches have bookmaker prices that multiply near your target.'}
+            ? 'Loading the latest catalog and market prices. A fresh start collects fixtures and prices first, so this can take a moment.'
+            : unreachable
+              ? 'Your campaigns are stored on the server and reappear once it responds.'
+              : !campaign
+                ? 'Choose a combined-odds target and how many days to run. Today and tomorrow stay open so the next slip can fill from live bookmaker prices.'
+                : lookingAhead
+                  ? `Day ${dayIndex ?? 2} of ${dayCount ?? campaign.days} is available from tomorrow’s fixtures and prices.`
+                  : 'A combination appears when enough remaining matches have bookmaker prices that multiply near your target.'}
         </Text>
-        {!loading && (
+        {loading ? null : unreachable ? (
+          <Button label="Try again" onPress={() => reload()} />
+        ) : (
           <Button
             label={campaign ? 'Explore picks' : 'Create campaign'}
             onPress={() => router.push(campaign ? '/(tabs)/matches' : '/(tabs)/campaigns')}

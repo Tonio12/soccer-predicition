@@ -4,6 +4,8 @@ import math
 from datetime import timedelta
 from statistics import median
 
+from sqlalchemy import func, select
+
 from app.config import settings
 from app.models import OddsSnapshot, QuoteEvidence
 from app.services.evidence import now_utc, utc
@@ -17,30 +19,49 @@ def latest_batches(db, match_id, as_of=None, max_age_minutes=None):
         if max_age_minutes is not None
         else settings.odds_max_age_minutes
     )
-    query = (
-        db.query(OddsSnapshot, QuoteEvidence)
-        .join(QuoteEvidence, QuoteEvidence.quote_id == OddsSnapshot.id)
-        .filter(
-            OddsSnapshot.match_id == match_id,
-            OddsSnapshot.captured_at <= as_of,
-            QuoteEvidence.is_demo.is_(False),
-            QuoteEvidence.period == "regular_time",
-        )
-        .order_by(OddsSnapshot.captured_at.desc(), OddsSnapshot.id.desc())
-    )
+    conditions = [
+        OddsSnapshot.match_id == match_id,
+        OddsSnapshot.captured_at <= as_of,
+        QuoteEvidence.is_demo.is_(False),
+        QuoteEvidence.period == "regular_time",
+    ]
     if max_age > 0:
-        query = query.filter(
+        conditions.append(
             OddsSnapshot.captured_at >= as_of - timedelta(minutes=max_age)
         )
-    rows = query.all()
-    # Latest response per book. Do not revive an omitted outcome from an older batch.
-    newest = {}
+    # Resolve the newest batch per book first. A busy fixture holds thousands of
+    # snapshots and only the latest response from each book can be used.
+    ranked = (
+        select(
+            OddsSnapshot.book,
+            QuoteEvidence.batch_id,
+            func.row_number()
+            .over(
+                partition_by=OddsSnapshot.book,
+                order_by=(OddsSnapshot.captured_at.desc(), OddsSnapshot.id.desc()),
+            )
+            .label("rank"),
+        )
+        .join(QuoteEvidence, QuoteEvidence.quote_id == OddsSnapshot.id)
+        .where(*conditions)
+        .subquery()
+    )
+    batches = {
+        row.batch_id
+        for row in db.execute(select(ranked.c.batch_id).where(ranked.c.rank == 1))
+    }
+    if not batches:
+        return {}
+    rows = (
+        db.query(OddsSnapshot, QuoteEvidence)
+        .join(QuoteEvidence, QuoteEvidence.quote_id == OddsSnapshot.id)
+        .filter(*conditions, QuoteEvidence.batch_id.in_(batches))
+        .all()
+    )
+    # Do not revive an omitted outcome from an older batch.
     groups = {}
     invalid = set()
     for quote, provenance in rows:
-        batch = newest.setdefault(quote.book, provenance.batch_id)
-        if batch != provenance.batch_id:
-            continue
         key = (quote.book, quote.market)
         if utc(provenance.source_updated_at) > as_of or (
             max_age > 0
