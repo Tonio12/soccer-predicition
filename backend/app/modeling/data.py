@@ -1,3 +1,4 @@
+import time
 from datetime import timedelta
 
 from app.config import settings
@@ -59,6 +60,67 @@ def training_rows(db, cutoff, competition, family="goals", demo=False):
     return sorted(
         [r for r in rows if r["kickoff"] >= lower], key=lambda r: r["kickoff"]
     )
+
+
+_STANDINGS_CACHE: dict[bool, tuple[float, dict[str | None, list[dict]]]] = {}
+
+
+def standings_rows(db, competition=None, demo=False):
+    """Finished results dated from when each score first became knowable.
+
+    `results_as_of` answers with the newest observation for a match, whose availability
+    for a backfilled season is the ingest run rather than the evening of the fixture.
+    A table built from that looks empty for every historical fixture, so standings read
+    first availability instead.
+
+    Held for the whole process, not per session: every request opens its own session and
+    a training sweep asks thousands of times. Callers filter by their own cutoff, so a
+    result that lands during the cache window cannot leak into an earlier decision.
+    """
+    from sqlalchemy import func
+
+    cached = _STANDINGS_CACHE.get(demo)
+    if cached and time.monotonic() - cached[0] < settings.standings_cache_seconds:
+        return cached[1].get(competition, [])
+    first = (
+        db.query(
+            ResultObservation.match_id.label("match_id"),
+            func.min(ResultObservation.available_at).label("available_at"),
+        )
+        .filter(
+            ResultObservation.is_demo.is_(demo),
+            ResultObservation.status == "finished",
+            ResultObservation.home_score.isnot(None),
+            ResultObservation.away_score.isnot(None),
+        )
+        .group_by(ResultObservation.match_id)
+        .subquery()
+    )
+    # One sweep for every competition: eleven separate queries per request cost seconds.
+    grouped: dict[str | None, list[dict]] = {}
+    for match, available_at in (
+        db.query(Match, first.c.available_at)
+        .join(first, first.c.match_id == Match.id)
+        .filter(
+            Match.status == "finished",
+            Match.home_score.isnot(None),
+            Match.away_score.isnot(None),
+        )
+    ):
+        row = dict(
+            id=match.id,
+            competition=match.competition_id,
+            home=match.home_team_id,
+            away=match.away_team_id,
+            kickoff=utc(match.kickoff_utc),
+            available_at=utc(available_at),
+            home_value=match.home_score,
+            away_value=match.away_score,
+        )
+        grouped.setdefault(match.competition_id, []).append(row)
+        grouped.setdefault(None, []).append(row)
+    _STANDINGS_CACHE[demo] = (time.monotonic(), grouped)
+    return grouped.get(competition, [])
 
 
 def feature_values(rows, home, away, kickoff, cutoff):

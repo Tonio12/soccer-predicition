@@ -81,14 +81,64 @@ serves every market and is labelled unvalidated, as before.
 All eleven competitions now serve the pooled model for 1x2. Barcelona reads 70.5%
 published, from a fitted 73.9% and expected goals of 2.78–1.03.
 
+## League standings
+
+The fitted model knew nothing about the table. Its only contextual inputs were an xG
+differential and a rest-days differential, and the pooled fit ignored even those:
+`train_pooled` set every row's features to an empty mapping, and `_pooled_grids` scored
+fixtures without passing features at all, so a coefficient could not have been used.
+
+Standings are now derived from our own result ledger rather than the provider's
+standings endpoint, which only reports the table as it looks today and so cannot score
+a fixture from an earlier season. `season_start` finds the break in each competition's
+own calendar instead of assuming a July-to-June year, because Brasileirão and
+Libertadores run inside one calendar year.
+
+The first measurement said standings made the model worse. That was wrong, and the
+reason is worth recording: `results_as_of` returns the *newest* observation for a match,
+so after the archive backfill each historical result reported its ingest run as its
+availability. The table was therefore empty for all but 7 of 1,172 test fixtures, the
+feature was absent exactly where it was being scored, and the comparison measured
+nothing. `standings_rows` reads first availability instead.
+
+With the table correct, on 1,172 held-out fixtures:
+
+| Features | Tune log loss | Test log loss | Test Brier | Paired 95% vs baseline |
+| --- | --- | --- | --- | --- |
+| none | 1.0077 | 1.0368 | 0.6236 | [−0.0269, −0.0032] |
+| ppg_delta | 1.0053 | 1.0313 | 0.6193 | [−0.0338, −0.0062] |
+| ppg_delta + gd_delta | 1.0046 | **1.0306** | 0.6187 | [−0.0341, −0.0071] |
+| position_delta | 1.0069 | 1.0325 | 0.6201 | [−0.0318, −0.0058] |
+
+Selection is on the tune block, which picks `ppg_delta + gd_delta`; that set is also
+best on test. Position is the weakest of the three, which is expected: it throws away
+the margin between adjacent teams. Rates are shrunk toward the competition mean by four
+matches of prior, and a side with fewer than three matches played carries no standing
+feature at all rather than a fabricated average.
+
+The promoted pooled fit now serves 1x2 at 1.0302 against a 1.0515 baseline, paired 95%
+interval [−0.0335, −0.0085]. Goal totals still fail and stay on the baseline.
+
 ## What is still open
 
-Newly promoted teams have no fitted rating. `expected_counts` falls back to zero for
-attack and defence, so Racing is modelled as an average La Liga team; the market's
-90.1% reflects a side clearly below average, which no current code path can express.
-Racing is also why that fixture is still not selectable for a campaign: with five
-matches in our sample against a floor of eight, screening returns `insufficient_data`
-regardless of the probability. Their Segunda record is not ingested.
+Newly promoted teams still have no fitted attack or defence rating; `expected_counts`
+falls back to zero for both. The standings features soften this, since a promoted side
+does carry a points rate once three matches are played, and Barcelona moved from 70.5%
+to 73.9% against a book price of 90.0%. The residual gap is not closed. Racing is also
+why that fixture is not selectable for a campaign: with five matches in our sample
+against a floor of eight, screening returns `insufficient_data` regardless of the
+probability. Their Segunda record is not ingested.
+
+Corners and shots have no model at all. Every artifact belongs to the `goals` family,
+so those markets are served by a plain Poisson over counts with nothing held out to
+check it, and corners carry ten lines per fixture against seven for goals. On a 2.00
+target the screen therefore fills with corners: they are the only prices that multiply
+to the band, and they are the least validated thing we publish. See the selection audit
+for 16 September, where 19 of 33 surviving selections were corners.
+
+Model inputs still missing entirely: injuries, suspensions and confirmed lineups (the
+`FeatureObservation` hook exists but nothing supplies it), and Europa League coverage
+along with the EFL below the Championship.
 
 The goals family has no validated model. Pooling team ratings helps the result and not
 the totals, which suggests goal counts need shot or xG structure rather than more

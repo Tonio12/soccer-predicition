@@ -1,6 +1,7 @@
 """Optional features are observed inputs. Missing coverage is explicit and never fabricated."""
 
-from app.modeling.data import feature_values, training_rows
+from app.modeling.data import feature_values, standings_rows, training_rows
+from app.modeling.standings import standings_features
 from app.models import FeatureObservation, Match, StatObservation
 from app.services.evidence import utc
 
@@ -11,6 +12,18 @@ def features_as_of(db, rows, match, cutoff):
     )
     values = feature_values(
         known_results, match.home_team_id, match.away_team_id, match.kickoff_utc, cutoff
+    )
+    # Table standing needs the whole competition, not the fixture's own sample.
+    values.update(
+        standings_features(
+            standings_rows(
+                db, match.competition_id, match.provider == "bootstrap"
+            ),
+            match.home_team_id,
+            match.away_team_id,
+            match.kickoff_utc,
+            cutoff,
+        )
     )
     at = min(utc(cutoff), utc(match.kickoff_utc))
     latest = {}

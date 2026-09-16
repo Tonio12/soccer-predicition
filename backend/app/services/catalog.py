@@ -721,7 +721,6 @@ def list_bundles(
         joinedload(Match.competition),
         joinedload(Match.prediction),
         selectinload(Match.boycotts),
-        selectinload(Match.odds),
     )
     if status:
         query = query.filter(Match.status == status)

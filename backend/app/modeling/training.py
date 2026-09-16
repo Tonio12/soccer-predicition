@@ -17,9 +17,10 @@ from app.modeling.core import (
     score_grid,
     weights,
 )
-from app.modeling.data import training_rows
+from app.modeling.data import standings_rows, training_rows
 from app.modeling.evaluation import paired_loss_interval, probability_metrics
 from app.modeling.features import features_as_of
+from app.modeling.standings import standings_features
 from app.models import Match, ModelArtifact
 from app.services.evidence import now_utc, utc
 from app.services.market_specs import parse_market
@@ -347,9 +348,21 @@ def _pooled_blocks(db, family, at):
             "Historical availability does not support a pooled backtest. Import a "
             "timestamped archive or collect forward observations."
         )
+    # Table standing is a difference between two sides, so it means the same thing in
+    # every competition and can be shared by a pooled fit. Each row is scored from its
+    # own competition's results, as they stood before that kickoff.
+    competition_of = dict(db.query(Match.id, Match.competition_id))
+    by_competition = {}
+    for row in standings_rows(db):
+        by_competition.setdefault(row["competition"], []).append(row)
     for row in train + tune + calibrate + test:
-        # The pooled fit uses team ratings only; optional features stay per competition.
-        row["features"] = {}
+        row["features"] = standings_features(
+            by_competition.get(competition_of.get(row["id"]), ()),
+            row["home"],
+            row["away"],
+            row["kickoff"],
+            row["kickoff"] - timedelta(minutes=1),
+        )
     return rows, train, tune, calibrate, test, boundaries, fit_at
 
 
@@ -377,7 +390,9 @@ def _pooled_grids(db, parameters, block, training, competition_of, half_life):
                     float(np.average([r["away_value"] for r in peers], weights=w)),
                 )
         try:
-            lh, la = expected_counts(parameters, row["home"], row["away"])
+            lh, la = expected_counts(
+                parameters, row["home"], row["away"], row.get("features")
+            )
             fitted = score_grid(lh, la, parameters["rho"], parameters["alpha"])
             served = baseline(
                 peers, cutoff, row["home"], row["away"], half_life, league=league
@@ -437,19 +452,32 @@ def train_pooled(db, family="goals", as_of=None, half_lives=(90.0, 180.0, 365.0)
         if family == "goals"
         else ["poisson", "negative_binomial"]
     )
+    # Only offer a feature set the training block actually carries; a side new to the
+    # competition has no table standing, and an absent feature must not become a zero.
+    feature_sets = [()]
+    for names in (("ppg_delta",), ("ppg_delta", "gd_delta"), ("position_delta",)):
+        if sum(
+            all(name in r["features"] for name in names) for r in train
+        ) >= 0.8 * len(train):
+            feature_sets.append(names)
     candidates = []
     for kind in kinds:
         for half_life in half_lives:
-            try:
-                parameters = fit_model(train, fit_at, kind, half_life)
-                grids = _pooled_grids(
-                    db, parameters, tune, train, competition_of, half_life
-                )
-                score = probability_metrics(_pooled_records(grids, target))["log_loss"]
-            except (ValueError, OverflowError):
-                continue
-            if score is not None:
-                candidates.append((score, half_life, parameters))
+            for feature_set in feature_sets:
+                try:
+                    parameters = fit_model(
+                        train, fit_at, kind, half_life, features=feature_set
+                    )
+                    grids = _pooled_grids(
+                        db, parameters, tune, train, competition_of, half_life
+                    )
+                    score = probability_metrics(_pooled_records(grids, target))[
+                        "log_loss"
+                    ]
+                except (ValueError, OverflowError):
+                    continue
+                if score is not None:
+                    candidates.append((score, half_life, parameters))
     if not candidates:
         raise ValueError("No pooled candidate converged with usable validation")
     _, half_life, parameters = min(candidates, key=lambda item: item[0])
@@ -521,6 +549,8 @@ def train_pooled(db, family="goals", as_of=None, half_lives=(90.0, 180.0, 365.0)
         "training_scope": "pooled",
         "pooled_competitions": competitions,
         "pooled_half_life": half_life,
+        "feature_experiments": [list(f) for f in feature_sets],
+        "selected_features": sorted(parameters.get("coefficients") or {}),
         "evaluation_mode": "prospective",
         "promotion_note": "Predictive validation does not establish profitable selection performance.",
     }

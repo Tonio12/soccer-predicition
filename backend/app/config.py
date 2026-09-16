@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     # A final score is public once the match is over, so archived results are dated
     # from the fixture rather than from the moment this service happened to ingest them.
     result_settle_minutes: int = 150
+    # How long a process may reuse the derived league tables. Callers filter by their own
+    # cutoff, so this only bounds how quickly a fresh result reaches the next forecast.
+    standings_cache_seconds: int = 300
     # Shrink team rates toward the competition mean, not toward the two teams' own
     # average, whenever the competition has this many observed matches.
     baseline_league_min_matches: int = 60
