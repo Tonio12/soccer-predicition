@@ -265,6 +265,15 @@ def make_forecast(db, match, market, at, batches=None):
                 league=league_means(db, match, family, at, demo),
             )
             rho = alpha = 0.0
+        corners_meta = None
+        if family == "corners" and not rich:
+            from app.services.corners_form import apply_corner_means
+
+            mixed = apply_corner_means(
+                rows, at, match.home_team_id, match.away_team_id, (lh, la)
+            )
+            if mixed[0] is not None:
+                lh, la, corners_meta = mixed
         mismatch_meta = {"applied": False}
         if not rich:
             from app.services.count_mismatch import (
@@ -377,6 +386,7 @@ def make_forecast(db, match, market, at, batches=None):
             "expected_home": lh,
             "expected_away": la,
             "family": family,
+            "corners_form": corners_meta,
             "mismatch": mismatch_meta if mismatch_meta.get("applied") or mismatch_meta.get("skipped") else None,
             "features": {key: features.get(key) for key in artifact.parameters["names"]}
             if rich
@@ -385,7 +395,7 @@ def make_forecast(db, match, market, at, batches=None):
             "coverage_mode": sample["mode"],
             "evaluation_mode": artifact.metrics.get("evaluation_mode", "prospective")
             if artifact
-            else "baseline",
+            else ("corners_form" if corners_meta and corners_meta.get("applied") else "baseline"),
             "uncertainty_method": "held_out_bin_wilson_or_policy_buffer",
             "distribution": "baseline_poisson"
             if not artifact

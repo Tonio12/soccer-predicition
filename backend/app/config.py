@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     count_min_team_matches: int = 5
     count_shrinkage_prior: float = 3.0
     count_league_min_matches: int = 12
+    # Corners: recent for/against across venues, not a two-game away sample.
+    # Home factor is a small split; venue Poisson only votes when that venue is sampled.
+    corners_form_min_matches: int = 4
+    corners_form_home_factor: float = 1.06
+    corners_form_venue_prior: float = 4.0
     # Strong sides over-produce shots and goals against weak ones; do not cap the
     # favorite at its mixed-opposition average. Corners stay off this path.
     # PPG units are (home−away)/3.
