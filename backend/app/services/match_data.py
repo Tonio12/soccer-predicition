@@ -11,7 +11,7 @@ from threading import Lock
 import httpx
 
 from app.config import settings
-from app.models import IngestionAttempt, Match
+from app.models import IngestionAttempt, LIVE_PROVIDERS, Match
 from app.services.evidence import now_utc, utc
 
 logger = logging.getLogger(__name__)
@@ -36,7 +36,7 @@ def record_attempt(db, key, outcome):
 def upcoming_fixtures(db, match_ids=None, horizon_days=14):
     at = now_utc()
     query = db.query(Match).filter(
-        Match.provider == "football-data",
+        Match.provider.in_(LIVE_PROVIDERS),
         Match.status == "scheduled",
         Match.kickoff_utc > at,
         Match.kickoff_utc <= at + timedelta(days=horizon_days),
@@ -63,7 +63,7 @@ def upcoming_team_history_ids(db, match_ids=None, horizon_days=14, per_team=None
         histories.append(
             db.query(Match)
             .filter(
-                Match.provider == "football-data",
+                Match.provider.in_(LIVE_PROVIDERS),
                 Match.status == "finished",
                 Match.kickoff_utc < at,
                 Match.kickoff_utc >= at - timedelta(days=365),

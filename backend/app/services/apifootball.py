@@ -9,16 +9,125 @@ import httpx
 from sqlalchemy.orm import Session, joinedload
 
 from app.config import settings
-from app.models import Match, OddsSnapshot, ProviderFixture, QuoteEvidence
+from app.models import (
+    LIVE_PROVIDERS,
+    CampaignLeg,
+    Competition,
+    Match,
+    OddsSnapshot,
+    ProviderFixture,
+    QuoteEvidence,
+    Team,
+)
 from app.services.evidence import utc
 from app.services.market_specs import parse_market
 
 PREFERRED_BOOKS = (("Bet365", 8), ("1xBet", 11))
 MAX_FIXTURE_ODDS = 40
 MAX_DAYS = 4
+FIXTURE_PAST_DAYS = 1
+FIXTURE_AHEAD_DAYS = 14
+# League IDs the Pro plan covers that we actually serve. The date endpoint
+# also returns youth and fifth-tier fixtures; those stay out of the catalog.
+API_FOOTBALL_COMPETITIONS = {
+    39: ("epl", "Premier League"),
+    40: ("championship", "Championship"),
+    41: ("leagueone", "League One"),
+    42: ("leaguetwo", "League Two"),
+    45: ("facup", "FA Cup"),
+    48: ("eflcup", "EFL Cup"),
+    2: ("ucl", "UEFA Champions League"),
+    3: ("europa", "UEFA Europa League"),
+    848: ("conference", "UEFA Europa Conference League"),
+    5: ("nations", "UEFA Nations League"),
+    140: ("laliga", "La Liga"),
+    141: ("segunda", "Segunda División"),
+    143: ("copadelrey", "Copa del Rey"),
+    135: ("seriea", "Serie A"),
+    136: ("serieb", "Serie B"),
+    137: ("coppaitalia", "Coppa Italia"),
+    78: ("bundesliga", "Bundesliga"),
+    79: ("bundesliga2", "2. Bundesliga"),
+    81: ("dfbpokal", "DFB Pokal"),
+    61: ("ligue1", "Ligue 1"),
+    62: ("ligue2", "Ligue 2"),
+    66: ("coupedefrance", "Coupe de France"),
+    88: ("eredivisie", "Eredivisie"),
+    89: ("eerste", "Eerste Divisie"),
+    90: ("knvbbeker", "KNVB Beker"),
+    94: ("primeira", "Primeira Liga"),
+    96: ("tacaportugal", "Taça de Portugal"),
+    71: ("brasileirao", "Brasileirão"),
+    72: ("brasileiraob", "Brasileirão Série B"),
+    73: ("copadobrasil", "Copa do Brasil"),
+    13: ("libertadores", "Copa Libertadores"),
+    11: ("sudamericana", "Copa Sudamericana"),
+    144: ("jupiler", "Belgian Pro League"),
+}
+AF_STATUS = {
+    "NS": "scheduled",
+    "TBD": "scheduled",
+    "1H": "live",
+    "HT": "live",
+    "2H": "live",
+    "ET": "live",
+    "BT": "live",
+    "P": "live",
+    "LIVE": "live",
+    "INT": "live",
+    "FT": "finished",
+    "AET": "finished",
+    "PEN": "finished",
+    "PST": "postponed",
+    "SUSP": "postponed",
+    "CANC": "cancelled",
+    "ABD": "cancelled",
+    "WO": "cancelled",
+}
 _REFRESH_SECONDS = 25 * 60
+_RATE_LIMIT_BACKOFF = 45 * 60
+_FIXTURE_WINDOW_HOURS = _REFRESH_SECONDS / 3600
+_RATE_LIMIT_KEY = "api-football:rate-limit"
 _last_refresh = 0.0
+_rate_limited_until = 0.0
 _open_markets_tried = False
+_FIXTURE_ID_BATCH = 20
+
+
+def api_football_available() -> bool:
+    return time.monotonic() >= _rate_limited_until
+
+
+def _mark_rate_limited(seconds: float = _RATE_LIMIT_BACKOFF) -> None:
+    global _rate_limited_until
+    _rate_limited_until = max(_rate_limited_until, time.monotonic() + seconds)
+
+
+def _hydrate_rate_limit(db: Session) -> None:
+    from app.services.match_data import recent_attempt
+
+    if not api_football_available():
+        return
+    if recent_attempt(db, _RATE_LIMIT_KEY, _RATE_LIMIT_BACKOFF / 3600):
+        from app.services.evidence import now_utc, utc
+        from app.models import IngestionAttempt
+
+        row = db.get(IngestionAttempt, _RATE_LIMIT_KEY)
+        if not row:
+            _mark_rate_limited()
+            return
+        remaining = _RATE_LIMIT_BACKOFF - (now_utc() - utc(row.attempted_at)).total_seconds()
+        if remaining > 0:
+            _mark_rate_limited(remaining)
+
+
+def _persist_rate_limit(db: Session) -> None:
+    if api_football_available():
+        return
+    from app.services.match_data import record_attempt
+
+    record_attempt(db, _RATE_LIMIT_KEY, "limited")
+    db.commit()
 
 
 def _norm_tokens(name: str) -> set[str]:
@@ -60,6 +169,15 @@ def names_match(left: str, right: str) -> bool:
         "UD Las Palmas": "Las Palmas",
         "CD Leganés": "Leganes",
         "Real Valladolid CF": "Valladolid",
+        "Sport Lisboa e Benfica": "Benfica",
+        "Olympique Lyonnais": "Lyon",
+        "PAE Olympiakos SFP": "Olympiakos Piraeus",
+        "Bayer 04 Leverkusen": "Bayer Leverkusen",
+        "TSG 1899 Hoffenheim": "1899 Hoffenheim",
+        "FC Red Bull Salzburg": "Red Bull Salzburg",
+        "SK Sturm Graz": "Sturm Graz",
+        "GNK Dinamo Zagreb": "Dinamo Zagreb",
+        "AZ": "AZ Alkmaar",
     }
     weak = {
         "real",
@@ -128,7 +246,7 @@ def _match_index(db: Session, match_ids=None) -> list[Match]:
     query = (
         db.query(Match)
         .options(joinedload(Match.home_team), joinedload(Match.away_team))
-        .filter(Match.provider == "football-data")
+        .filter(Match.provider.in_(LIVE_PROVIDERS))
         .filter(Match.status == "scheduled")
         .filter(
             Match.kickoff_utc > now, Match.kickoff_utc <= now + timedelta(days=MAX_DAYS)
@@ -288,6 +406,28 @@ COMPETITION_IDENTITIES = {
     "eredivisie": ("Eredivisie", "Netherlands"),
     "ucl": ("UEFA Champions League", "World"),
     "libertadores": ("CONMEBOL Libertadores", "World"),
+    "europa": ("UEFA Europa League", "World"),
+    "conference": ("UEFA Europa Conference League", "World"),
+    "eflcup": ("League Cup", "England"),
+    "facup": ("FA Cup", "England"),
+    "leagueone": ("League One", "England"),
+    "leaguetwo": ("League Two", "England"),
+    "segunda": ("Segunda División", "Spain"),
+    "copadelrey": ("Copa del Rey", "Spain"),
+    "serieb": ("Serie B", "Italy"),
+    "coppaitalia": ("Coppa Italia", "Italy"),
+    "bundesliga2": ("2. Bundesliga", "Germany"),
+    "dfbpokal": ("DFB Pokal", "Germany"),
+    "ligue2": ("Ligue 2", "France"),
+    "coupedefrance": ("Coupe de France", "France"),
+    "eerste": ("Eerste Divisie", "Netherlands"),
+    "knvbbeker": ("KNVB Beker", "Netherlands"),
+    "tacaportugal": ("Taça de Portugal", "Portugal"),
+    "brasileiraob": ("Serie B", "Brazil"),
+    "copadobrasil": ("Copa Do Brasil", "Brazil"),
+    "sudamericana": ("CONMEBOL Sudamericana", "World"),
+    "nations": ("UEFA Nations League", "World"),
+    "jupiler": ("Jupiler Pro League", "Belgium"),
 }
 
 
@@ -298,30 +438,28 @@ def resolve_fixture(db, matches, item):
     if not info.get("id") or not info.get("date"):
         return None
     kickoff = datetime.fromisoformat(info["date"].replace("Z", "+00:00"))
-    candidates = [
-        m
-        for m in matches
-        if COMPETITION_IDENTITIES.get(m.competition_id)
-        == (league.get("name"), league.get("country"))
-    ]
     mapping = (
         db.query(ProviderFixture)
         .filter_by(provider="api-football", fixture_id=str(info["id"]))
         .first()
     )
     if mapping:
-        return next(
-            (
-                m
-                for m in candidates
-                if m.id == mapping.match_id
-                and mapping.home_id == str((teams.get("home") or {}).get("id"))
-                and mapping.away_id == str((teams.get("away") or {}).get("id"))
-                and abs((_aware(m.kickoff_utc) - _aware(kickoff)).total_seconds())
-                <= 900
-            ),
-            None,
-        )
+        mapped = next((m for m in matches if m.id == mapping.match_id), None)
+        if (
+            mapped
+            and mapping.home_id == str((teams.get("home") or {}).get("id"))
+            and mapping.away_id == str((teams.get("away") or {}).get("id"))
+            and abs((_aware(mapped.kickoff_utc) - _aware(kickoff)).total_seconds())
+            <= 900
+        ):
+            return mapped
+        return None
+    candidates = [
+        m
+        for m in matches
+        if COMPETITION_IDENTITIES.get(m.competition_id)
+        == (league.get("name"), league.get("country"))
+    ]
     return _find_match(
         candidates,
         (teams.get("home") or {}).get("name", ""),
@@ -363,6 +501,334 @@ def register_fixture(db, match, fixture):
     db.add(row)
     db.flush()
     return row
+
+
+def _ensure_competition(db: Session, competition_id: str, name: str) -> None:
+    existing = db.get(Competition, competition_id)
+    if existing:
+        existing.name = name
+        return
+    db.add(Competition(id=competition_id, name=name, provider="api-football"))
+    db.flush()
+
+
+def _resolve_team_id(db: Session, teams: list[Team], api_id, name: str, logo) -> str:
+    existing = db.get(Team, f"af-{api_id}")
+    if existing:
+        if name and existing.name != name:
+            existing.name = name
+        if logo and not existing.crest_url:
+            existing.crest_url = logo
+        return existing.id
+    hits = [team for team in teams if names_match(team.name, name)]
+    exact = [team for team in hits if team.name.casefold() == name.casefold()]
+    if len(exact) == 1:
+        return exact[0].id
+    fd_hits = [team for team in hits if team.id.startswith("fd-")]
+    pool = fd_hits or hits
+    if len(pool) == 1:
+        return pool[0].id
+    if len(pool) > 1:
+        pool = sorted(pool, key=lambda team: (-len(team.name), team.id))
+        if len(_norm_tokens(pool[0].name)) > len(_norm_tokens(pool[1].name)):
+            return pool[0].id
+    team = Team(id=f"af-{api_id}", name=name or f"Team {api_id}", crest_url=logo)
+    db.add(team)
+    db.flush()
+    teams.append(team)
+    return team.id
+
+
+def _api_status(row: dict) -> str:
+    short = ((row.get("fixture") or {}).get("status") or {}).get("short") or "NS"
+    return AF_STATUS.get(str(short), "scheduled")
+
+
+def _api_score(row: dict) -> tuple[int | None, int | None]:
+    status = _api_status(row)
+    full = (row.get("score") or {}).get("fulltime") or {}
+    goals = row.get("goals") or {}
+    if status == "finished":
+        home, away = full.get("home"), full.get("away")
+        if home is None:
+            home = goals.get("home")
+        if away is None:
+            away = goals.get("away")
+        return home, away
+    if status == "live":
+        return goals.get("home"), goals.get("away")
+    return None, None
+
+
+def _rows_from_response(response: httpx.Response) -> list[dict]:
+    if response.status_code == 429:
+        _mark_rate_limited()
+        return []
+    if response.status_code != 200:
+        return []
+    try:
+        body = response.json()
+    except ValueError:
+        return []
+    errors = body.get("errors") or {}
+    if errors:
+        text = str(errors).lower()
+        if "limit" in text or "too many" in text:
+            _mark_rate_limited()
+        return []
+    return list(body.get("response") or [])
+
+
+def _fetch_pages(client: httpx.Client, path: str, params: dict) -> list[dict]:
+    if not api_football_available():
+        return []
+    response = client.get(path, params=params)
+    rows = _rows_from_response(response)
+    if not api_football_available():
+        return []
+    paging = {}
+    if response.status_code == 200:
+        try:
+            paging = response.json().get("paging") or {}
+        except ValueError:
+            paging = {}
+    total = int(paging.get("total") or 1)
+    for page in range(2, min(total, 20) + 1):
+        if not api_football_available():
+            break
+        response = client.get(path, params={**params, "page": page})
+        extra = _rows_from_response(response)
+        if not extra:
+            break
+        rows.extend(extra)
+    return rows
+
+
+def _season_year(at: datetime | None = None) -> int:
+    now = at or datetime.now(timezone.utc)
+    return now.year if now.month >= 7 else now.year - 1
+
+
+def _competition_from_row(row: dict) -> tuple[str, str] | None:
+    league_id = (row.get("league") or {}).get("id")
+    try:
+        league_id = int(league_id)
+    except (TypeError, ValueError):
+        return None
+    mapped = API_FOOTBALL_COMPETITIONS.get(league_id)
+    if not mapped:
+        return None
+    return mapped
+
+
+def _existing_match(db: Session, home: str, away: str, kickoff: datetime) -> Match | None:
+    window = timedelta(minutes=20)
+    rows = (
+        db.query(Match)
+        .options(joinedload(Match.home_team), joinedload(Match.away_team))
+        .filter(Match.provider.in_(LIVE_PROVIDERS))
+        .filter(Match.kickoff_utc >= kickoff - window)
+        .filter(Match.kickoff_utc <= kickoff + window)
+        .all()
+    )
+    return _find_match(rows, home, away, kickoff)
+
+
+def _upsert_api_fixture(db: Session, teams: list[Team], row: dict, competition_id: str) -> bool:
+    from app.services.evidence import observe_result
+
+    info = row.get("fixture") or {}
+    sides = row.get("teams") or {}
+    home = sides.get("home") or {}
+    away = sides.get("away") or {}
+    fixture_id = info.get("id")
+    if not fixture_id or not home.get("id") or not away.get("id"):
+        return False
+    raw_date = info.get("date")
+    if not raw_date:
+        return False
+    kickoff = datetime.fromisoformat(str(raw_date).replace("Z", "+00:00"))
+    mapped = (
+        db.query(ProviderFixture)
+        .filter_by(provider="api-football", fixture_id=str(fixture_id))
+        .first()
+    )
+    existing = None if mapped else _existing_match(
+        db, home.get("name") or "", away.get("name") or "", kickoff
+    )
+    match_id = (
+        mapped.match_id
+        if mapped
+        else existing.id
+        if existing
+        else f"af-{fixture_id}"
+    )
+    home_id = _resolve_team_id(
+        db, teams, home["id"], home.get("name") or "Home", home.get("logo")
+    )
+    away_id = _resolve_team_id(
+        db, teams, away["id"], away.get("name") or "Away", away.get("logo")
+    )
+    status = _api_status(row)
+    home_score, away_score = _api_score(row)
+    row_match = db.get(Match, match_id)
+    values = dict(
+        competition_id=row_match.competition_id if row_match else competition_id,
+        home_team_id=home_id if not row_match else row_match.home_team_id,
+        away_team_id=away_id if not row_match else row_match.away_team_id,
+        kickoff_utc=kickoff,
+        status=status,
+        updated_at=datetime.now(timezone.utc),
+        provider=row_match.provider if row_match else "api-football",
+    )
+    if home_score is not None or status == "finished":
+        values["home_score"] = home_score
+    elif row_match is None:
+        values["home_score"] = None
+    if away_score is not None or status == "finished":
+        values["away_score"] = away_score
+    elif row_match is None:
+        values["away_score"] = None
+    if row_match:
+        for key, value in values.items():
+            setattr(row_match, key, value)
+    else:
+        row_match = Match(id=match_id, **values)
+        db.add(row_match)
+    db.flush()
+    register_fixture(db, row_match, row)
+    observe_result(db, row_match)
+    return True
+
+
+def _pending_campaign_fixture_ids(db: Session) -> list[str]:
+    """API-Football ids for kicked-off legs that we do not already have a result for."""
+    now = datetime.now(timezone.utc)
+    rows = (
+        db.query(ProviderFixture.fixture_id)
+        .join(CampaignLeg, CampaignLeg.match_id == ProviderFixture.match_id)
+        .join(Match, Match.id == CampaignLeg.match_id)
+        .filter(
+            ProviderFixture.provider == "api-football",
+            CampaignLeg.status == "pending",
+            Match.status.in_(["scheduled", "live"]),
+            Match.kickoff_utc <= now + timedelta(minutes=5),
+        )
+        .distinct()
+        .all()
+    )
+    return [fixture_id for (fixture_id,) in rows if fixture_id]
+
+
+def ingest_pending_campaign_fixtures(db: Session) -> int:
+    """One cheap request for kicked-off campaign matches, so a day can settle.
+
+    Finished scores stay in our match rows. Re-requesting them wastes quota and
+    is how the live overlay never sees a won day.
+    """
+    _hydrate_rate_limit(db)
+    if not settings.api_football_key or not api_football_available():
+        return 0
+    fixture_ids = _pending_campaign_fixture_ids(db)
+    if not fixture_ids:
+        return 0
+    teams = db.query(Team).all()
+    count = 0
+    try:
+        with httpx.Client(
+            timeout=20.0, headers=_headers(), base_url=settings.api_football_base
+        ) as client:
+            for offset in range(0, len(fixture_ids), _FIXTURE_ID_BATCH):
+                if not api_football_available():
+                    break
+                batch = fixture_ids[offset : offset + _FIXTURE_ID_BATCH]
+                rows = _fetch_pages(
+                    client, "/fixtures", {"ids": "-".join(batch)}
+                )
+                for row in rows:
+                    mapped = _competition_from_row(row)
+                    competition_id = mapped[0] if mapped else None
+                    info = row.get("fixture") or {}
+                    existing = (
+                        db.query(ProviderFixture)
+                        .filter_by(
+                            provider="api-football", fixture_id=str(info.get("id") or "")
+                        )
+                        .first()
+                    )
+                    match = db.get(Match, existing.match_id) if existing else None
+                    competition_id = competition_id or (
+                        match.competition_id if match else None
+                    )
+                    if not competition_id:
+                        continue
+                    if _upsert_api_fixture(db, teams, row, competition_id):
+                        count += 1
+        if count:
+            db.commit()
+        return count
+    finally:
+        _persist_rate_limit(db)
+
+
+def _fixture_window_key(league_id: int, season: int, start: str, end: str) -> str:
+    return f"af-fixtures:{league_id}:{season}:{start}:{end}"
+
+
+def ingest_api_football_fixtures(db: Session) -> int:
+    """Pull the current match window from the API-Football Pro plan.
+
+    Known clubs attach to existing football-data matches so ratings stay shared.
+    Competitions football-data does not list (Europa, EFL Cup, League One, …)
+    become new fixtures. A stored IngestionAttempt skips a window we already
+    asked for, including after process restart.
+    """
+    from app.services.match_data import recent_attempt, record_attempt
+
+    _hydrate_rate_limit(db)
+    if not settings.api_football_key or not api_football_available():
+        return 0
+    today = datetime.now(timezone.utc).date()
+    start = (today - timedelta(days=FIXTURE_PAST_DAYS)).isoformat()
+    end = (today + timedelta(days=FIXTURE_AHEAD_DAYS)).isoformat()
+    season = _season_year()
+    teams = db.query(Team).all()
+    count = 0
+    recorded = False
+    try:
+        with httpx.Client(
+            timeout=20.0, headers=_headers(), base_url=settings.api_football_base
+        ) as client:
+            for league_id, (competition_id, name) in API_FOOTBALL_COMPETITIONS.items():
+                if not api_football_available():
+                    break
+                key = _fixture_window_key(league_id, season, start, end)
+                if recent_attempt(db, key, _FIXTURE_WINDOW_HOURS):
+                    continue
+                _ensure_competition(db, competition_id, name)
+                rows = _fetch_pages(
+                    client,
+                    "/fixtures",
+                    {
+                        "league": league_id,
+                        "season": season,
+                        "from": start,
+                        "to": end,
+                    },
+                )
+                if not api_football_available():
+                    break
+                record_attempt(db, key, "ok")
+                recorded = True
+                for row in rows:
+                    mapped = _competition_from_row(row) or (competition_id, name)
+                    if _upsert_api_fixture(db, teams, row, mapped[0]):
+                        count += 1
+        if count or recorded:
+            db.commit()
+        return count
+    finally:
+        _persist_rate_limit(db)
 
 
 def _store_book_odds(
@@ -429,7 +895,10 @@ def ingest_api_football_odds(
     db: Session, force: bool = False, match_ids=None
 ) -> int:
     global _last_refresh, _open_markets_tried
-    if not settings.api_football_key:
+    from app.services.match_data import recent_attempt, record_attempt
+
+    _hydrate_rate_limit(db)
+    if not settings.api_football_key or not api_football_available():
         return 0
     extra_missing = (
         db.query(OddsSnapshot.id)
@@ -443,12 +912,17 @@ def ingest_api_football_odds(
         force = True
     if extra_missing and not _open_markets_tried:
         force = True
-    if not force and now - _last_refresh < _REFRESH_SECONDS:
+    if not force and (
+        now - _last_refresh < _REFRESH_SECONDS
+        or recent_attempt(db, "af-odds:window", _FIXTURE_WINDOW_HOURS)
+    ):
         return 0
     matches = _match_index(db, match_ids)
     if not matches:
         if match_ids is None:
             _last_refresh = now
+            record_attempt(db, "af-odds:window", "empty")
+            db.commit()
         return 0
 
     written = 0
@@ -463,27 +937,40 @@ def ingest_api_football_odds(
         .distinct()
         .all()
     }
-    if match_ids is not None:
-        dates = sorted(
-            {
-                _aware(match.kickoff_utc).date().isoformat()
-                for match in matches
-            }
+    match_ids_set = {match.id for match in matches}
+    mapped_by_match = {
+        row.match_id: row.fixture_id
+        for row in db.query(ProviderFixture).filter(
+            ProviderFixture.provider == "api-football",
+            ProviderFixture.match_id.in_(match_ids_set),
         )
-    else:
-        dates = [
-            (datetime.now(timezone.utc) + timedelta(days=offset)).date().isoformat()
-            for offset in range(0, MAX_DAYS)
-        ]
+    }
     found: list[tuple[datetime, Match, int]] = []
     seen: set[str] = set()
+    unmapped_dates: set[str] = set()
+    for match in matches:
+        if match.id in priced_ids:
+            continue
+        raw_id = mapped_by_match.get(match.id)
+        if raw_id:
+            try:
+                found.append((_aware(match.kickoff_utc), match, int(raw_id)))
+                seen.add(match.id)
+            except (TypeError, ValueError):
+                unmapped_dates.add(_aware(match.kickoff_utc).date().isoformat())
+        else:
+            unmapped_dates.add(_aware(match.kickoff_utc).date().isoformat())
     try:
         with httpx.Client(timeout=20.0, headers=_headers()) as client:
-            for day in dates:
+            for day in sorted(unmapped_dates):
+                if not api_football_available():
+                    rate_limited = True
+                    break
                 fixtures = client.get(
                     f"{settings.api_football_base}/fixtures", params={"date": day}
                 )
                 if fixtures.status_code == 429:
+                    _mark_rate_limited()
                     rate_limited = True
                     break
                 if fixtures.status_code != 200:
@@ -506,6 +993,7 @@ def ingest_api_football_odds(
                     if (
                         not match
                         or match.id in seen
+                        or match.id in priced_ids
                         or not register_fixture(db, match, row)
                     ):
                         continue
@@ -513,15 +1001,15 @@ def ingest_api_football_odds(
                     found.append(
                         (kickoff or _aware(match.kickoff_utc), match, int(fixture_id))
                     )
-            # Targeted refreshes finish this fixture first; catalog sweeps prefer unpriced.
             found.sort(
                 key=lambda item: (
                     0 if match_ids and item[1].id in match_ids else 1,
-                    item[1].id in priced_ids,
                     _aware(item[0]),
                 )
             )
             for _kickoff, match, fixture_id in found:
+                if match.id in priced_ids:
+                    continue
                 if match_ids is None and fetched >= MAX_FIXTURE_ODDS * 3:
                     break
                 if match_ids is not None and match.id not in match_ids:
@@ -534,6 +1022,7 @@ def ingest_api_football_odds(
                     )
                     fetched += 1
                     if response.status_code == 429:
+                        _mark_rate_limited()
                         rate_limited = True
                         break
                     payload = (
@@ -581,6 +1070,7 @@ def ingest_api_football_odds(
         if match_ids is None:
             _last_refresh = now
             _open_markets_tried = True
+        _persist_rate_limit(db)
         return written
 
     if written:
@@ -588,4 +1078,8 @@ def ingest_api_football_odds(
     if match_ids is None:
         _last_refresh = now if not rate_limited else max(0.0, now - _REFRESH_SECONDS + 60)
         _open_markets_tried = True
+        if not rate_limited:
+            record_attempt(db, "af-odds:window", "ok")
+            db.commit()
+    _persist_rate_limit(db)
     return written

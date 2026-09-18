@@ -2,7 +2,7 @@ import { Tabs } from 'expo-router';
 import { StyleSheet, View, type ColorValue } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Icon } from '@/src/components/ui/Icon';
+import { MotionIcon } from '@/src/components/ui/MotionIcon';
 import { MatchesFilterProvider } from '@/src/store/filters';
 import { color, editorial, fontFamily, layout, radius, space, type, zIndex } from '@/src/theme/tokens';
 
@@ -17,7 +17,7 @@ function TabIcon({
 }) {
   return (
     <View style={[styles.iconWrap, focused && styles.iconFocused]}>
-      <Icon name={name} color={iconColor} size={layout.iconNav} />
+      <MotionIcon active={focused} name={name} color={iconColor} size={layout.iconNav} />
     </View>
   );
 }

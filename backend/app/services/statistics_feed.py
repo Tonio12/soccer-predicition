@@ -7,6 +7,7 @@ import httpx
 
 from app.config import settings
 from app.models import (
+    LIVE_PROVIDERS,
     IngestionAttempt,
     Match,
     MatchStat,
@@ -155,7 +156,7 @@ def ingest_statistics(db, limit=None, match_ids=None, max_requests=None, force=F
     matches = (
         db.query(Match)
         .filter(
-            Match.provider == "football-data",
+            Match.provider.in_(LIVE_PROVIDERS),
             Match.status == "finished",
             Match.kickoff_utc
             >= now_utc() - timedelta(days=settings.prediction_history_days),

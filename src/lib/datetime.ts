@@ -28,6 +28,23 @@ export function formatKickoff(isoUtc: string, timeZone: string): string {
   }).format(new Date(isoUtc));
 }
 
+export function formatKickoffDetail(isoUtc: string, timeZone: string): string {
+  const date = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(new Date(isoUtc));
+  const time = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(new Date(isoUtc));
+  return `${date} · ${time}`;
+}
+
 export function formatTime(isoUtc: string, timeZone: string): string {
   return new Intl.DateTimeFormat(undefined, {
     timeZone,

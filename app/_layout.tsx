@@ -17,6 +17,7 @@ import { ToastProvider } from '@/src/components/ui/Toast';
 import { CatalogProvider } from '@/src/store/catalog';
 import { SavedProvider } from '@/src/store/saved';
 import { SettingsProvider } from '@/src/store/settings';
+import { useReducedMotion } from '@/src/lib/reducedMotion';
 import { color } from '@/src/theme/tokens';
 import { navigationTheme } from '@/src/theme/navigation';
 
@@ -29,6 +30,7 @@ export const unstable_settings = {
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
 export default function RootLayout() {
+  const reducedMotion = useReducedMotion();
   const [loaded, fontError] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
@@ -59,6 +61,7 @@ export default function RootLayout() {
                 <Stack
                   screenOptions={{
                     headerShown: false,
+                    animation: reducedMotion ? 'none' : 'slide_from_right',
                     contentStyle: { backgroundColor: color.bg.canvas },
                   }}>
                   <Stack.Screen name="(tabs)" />

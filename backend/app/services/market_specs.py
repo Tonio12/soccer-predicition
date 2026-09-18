@@ -13,6 +13,11 @@ COUNT_FAMILIES = (
     "saves",
     "offsides",
 )
+STAT_FAMILIES = tuple(family for family in COUNT_FAMILIES if family != "goals") + ("xg",)
+
+
+def is_stat_family(family: str) -> bool:
+    return family in STAT_FAMILIES
 
 
 @dataclass(frozen=True)

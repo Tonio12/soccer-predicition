@@ -17,11 +17,39 @@ from app.modeling.data import feature_values, match_sample, training_rows
 from app.modeling.features import features_as_of
 from app.models import Forecast, Match, ModelArtifact, Prediction
 from app.services.evidence import now_utc, observe_existing_results, utc
-from app.services.market_specs import parse_market
+from app.services.market_specs import is_stat_family, parse_market
 from app.services.quotes import latest_batches, market_consensus
 
 _REFRESH_SECONDS = 20 * 60
 _last_refresh = 0.0
+
+
+def _half_life(family: str) -> float:
+    return (
+        settings.count_half_life_days
+        if is_stat_family(family)
+        else settings.prediction_half_life_days
+    )
+
+
+def _min_matches(family: str) -> int:
+    return (
+        settings.count_min_team_matches
+        if is_stat_family(family)
+        else settings.prediction_min_team_matches
+    )
+
+
+def _prior(family: str) -> float:
+    return settings.count_shrinkage_prior if is_stat_family(family) else 8.0
+
+
+def _league_floor(family: str) -> int:
+    return (
+        settings.count_league_min_matches
+        if is_stat_family(family)
+        else settings.baseline_league_min_matches
+    )
 
 
 def poisson_1x2(lambda_home, lambda_away):
@@ -100,10 +128,10 @@ def league_means(db, match, family, at, demo):
     cache = db.info.setdefault("league_means", {})
     if key not in cache:
         rows = training_rows(db, at, match.competition_id, family, demo)
-        if len(rows) < settings.baseline_league_min_matches:
+        if len(rows) < _league_floor(family):
             cache[key] = None
         else:
-            w = weights(rows, at, settings.prediction_half_life_days)
+            w = weights(rows, at, _half_life(family))
             cache[key] = (
                 (
                     float(np.average([r["home_value"] for r in rows], weights=w)),
@@ -183,7 +211,11 @@ def make_forecast(db, match, market, at, batches=None):
     demo = match.provider == "bootstrap"
     sample = _serving_sample(db, match, family, at, demo)
     rows = sample["rows"]
-    artifact = _promoted_artifact(db, match, family, at, demo, market)
+    # Count markets stay on the recency baseline. A multi-year fitted artifact
+    # would overweight old shot and save rates the current squad no longer has.
+    artifact = None if is_stat_family(family) else _promoted_artifact(
+        db, match, family, at, demo, market
+    )
     # Live product counts only this fixture's team sample, never the league archive.
     if family == "goals":
         counts = [
@@ -197,7 +229,7 @@ def make_forecast(db, match, market, at, batches=None):
         ]
     if not rows:
         return None
-    sufficient = min(counts) >= settings.prediction_min_team_matches
+    sufficient = min(counts) >= _min_matches(family)
     rich = bool(artifact and artifact.parameters.get("kind") == "multi_stat_count_v1")
     features = (
         rich_context(db, match, at)["features"]
@@ -228,10 +260,41 @@ def make_forecast(db, match, market, at, batches=None):
                 at,
                 match.home_team_id,
                 match.away_team_id,
-                settings.prediction_half_life_days,
+                _half_life(family),
+                prior=_prior(family),
                 league=league_means(db, match, family, at, demo),
             )
             rho = alpha = 0.0
+        mismatch_meta = {"applied": False}
+        if not rich:
+            from app.services.count_mismatch import (
+                MISMATCH_FAMILIES,
+                adjust_count_means,
+                mismatch_signal,
+            )
+
+            if family in MISMATCH_FAMILIES:
+                from app.services.club_rating import club_strength_delta, rating_snapshot
+
+                goal_rows = (
+                    rows
+                    if family == "goals"
+                    else (_serving_sample(db, match, "goals", at, demo).get("rows") or [])
+                )
+                club_delta = club_strength_delta(db, match, at, demo)
+                mismatch = mismatch_signal(
+                    features,
+                    goal_rows,
+                    match.home_team_id,
+                    match.away_team_id,
+                    club_delta=club_delta,
+                )
+                lh, la, mismatch_meta = adjust_count_means(lh, la, mismatch, family)
+                snapshot = rating_snapshot(db, match, at, demo)
+                if snapshot:
+                    mismatch_meta["club_rating"] = snapshot
+                if mismatch_meta.get("applied"):
+                    alpha = max(alpha, float(mismatch_meta["dispersion"]))
         if not rich:
             raw = market_probabilities(score_grid(lh, la, rho, alpha), market)
     except (ValueError, OverflowError):
@@ -298,9 +361,12 @@ def make_forecast(db, match, market, at, batches=None):
             "selection_policy": {
                 "min_ev": settings.selection_min_ev,
                 "probability_buffer": settings.selection_probability_buffer,
-                "min_team_matches": settings.prediction_min_team_matches,
+                "min_team_matches": _min_matches(family),
                 "odds_max_age_minutes": settings.odds_max_age_minutes,
                 "require_validation": settings.selection_require_validated_model,
+                "half_life_days": _half_life(family),
+                "prior": _prior(family),
+                "history_matches": sample.get("per_team"),
             },
             "quote_ids": [
                 q.id
@@ -311,6 +377,7 @@ def make_forecast(db, match, market, at, batches=None):
             "expected_home": lh,
             "expected_away": la,
             "family": family,
+            "mismatch": mismatch_meta if mismatch_meta.get("applied") or mismatch_meta.get("skipped") else None,
             "features": {key: features.get(key) for key in artifact.parameters["names"]}
             if rich
             else features,
@@ -407,10 +474,17 @@ def _layers_copy(layers):
         return "Baseline probabilities only; supporting stats and H2H were not applied."
     support = layers.get("support") or {}
     h2h = layers.get("h2h") or {}
+    form = layers.get("form") or {}
     parts = []
-    if support.get("applied"):
+    if form.get("applied"):
+        weights = form.get("weights") or {}
+        parts.append(
+            "form "
+            + ", ".join(f"{name} {value:g}" for name, value in weights.items())
+        )
+    if support.get("applied") and not form.get("applied"):
         parts.append(f"support weight {support.get('weight', 0):g}")
-    elif support.get("skipped"):
+    elif support.get("skipped") and not form.get("applied"):
         parts.append(f"support skipped ({support['skipped']})")
     if h2h.get("applied"):
         parts.append(f"H2H weight {h2h.get('weight', 0):g}")

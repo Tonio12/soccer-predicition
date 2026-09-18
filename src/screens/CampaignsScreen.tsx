@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 
-import { deleteCampaign, fetchCampaigns, restoreCampaign, stopCampaign } from '@/src/api/client';
+import { deleteCampaign, fetchCampaigns, isAbortError, restoreCampaign, stopCampaign } from '@/src/api/client';
 import { CampaignComposer } from '@/src/components/soccer/CampaignComposer';
 import { CampaignDayBoard } from '@/src/components/soccer/CampaignDayBoard';
+import { CampaignDayWon } from '@/src/components/soccer/CampaignDayWon';
 import { PlanGate } from '@/src/components/soccer/PlanGate';
 import { Button } from '@/src/components/ui/Button';
 import { EmptyState } from '@/src/components/ui/EmptyState';
@@ -12,9 +14,11 @@ import { Screen } from '@/src/components/ui/Screen';
 import { SegmentedTabs } from '@/src/components/ui/SegmentedTabs';
 import { Sheet } from '@/src/components/ui/Sheet';
 import { CampaignCardSkeleton } from '@/src/components/ui/Skeleton';
+import { SwipeToRemove } from '@/src/components/ui/SwipeToRemove';
 import { Text } from '@/src/components/ui/Text';
 import { useToast } from '@/src/components/ui/Toast';
-import { campaignTitle, isLiveCampaign } from '@/src/lib/campaign';
+import { campaignNeedsResultRefresh, campaignTitle, isLiveCampaign } from '@/src/lib/campaign';
+import { useUnseenCampaignWin } from '@/src/lib/campaignCelebrate';
 import { formatCampaignRange } from '@/src/lib/datetime';
 import { color, editorial, layout, radius, space } from '@/src/theme/tokens';
 import { useCatalog } from '@/src/store/catalog';
@@ -24,7 +28,7 @@ import type { Campaign } from '@/src/types/football';
 export default function CampaignsScreen() {
   const { usingDemo, reload } = useCatalog();
   const { showToast } = useToast();
-  const { timeZone, isPro } = useSettings();
+  const { timeZone, isPro, ready } = useSettings();
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -56,6 +60,10 @@ export default function CampaignsScreen() {
       setLoading(false);
       return;
     }
+    if (!ready) {
+      return;
+    }
+    let cancelled = false;
     const controller = new AbortController();
     // The opening fetch shows its own loading and error states, so only a
     // manual retry or refresh raises a toast.
@@ -63,12 +71,14 @@ export default function CampaignsScreen() {
     setLoadError(false);
     fetchCampaigns(controller.signal, timeZone)
       .then((payload) => {
+        if (cancelled) return;
         setCampaigns(payload);
+        setLoadError(false);
         setLoading(false);
         loadedOnce.current = true;
       })
       .catch((err: unknown) => {
-        if (err instanceof Error && err.name === 'AbortError') return;
+        if (cancelled || isAbortError(err)) return;
         setLoading(false);
         setLoadError(true);
         loadedOnce.current = true;
@@ -79,11 +89,35 @@ export default function CampaignsScreen() {
           });
         }
       });
-    return () => controller.abort();
-  }, [isPro, nonce, retry, showToast, timeZone]);
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [isPro, nonce, ready, retry, showToast, timeZone]);
 
   const liveCampaigns = campaigns.filter(isLiveCampaign);
   const history = campaigns.filter((campaign) => !isLiveCampaign(campaign));
+  const needsLiveResults = liveCampaigns.some(campaignNeedsResultRefresh);
+  const { win, dismiss } = useUnseenCampaignWin(tab === 'active' ? liveCampaigns : []);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!isPro || !ready || !loadedOnce.current) return undefined;
+      setNonce((value) => value + 1);
+      reload();
+      return undefined;
+    }, [isPro, ready, reload]),
+  );
+
+  useEffect(() => {
+    if (!needsLiveResults || !isPro || !ready) return undefined;
+    const timer = setInterval(() => {
+      setNonce((value) => value + 1);
+      reload();
+    }, 20000);
+    return () => clearInterval(timer);
+  }, [isPro, needsLiveResults, ready, reload]);
+
   const actionsCampaign =
     liveCampaigns.find((campaign) => campaign.id === actionsCampaignId) ?? liveCampaigns[0] ?? null;
 
@@ -129,10 +163,10 @@ export default function CampaignsScreen() {
           title="Pro campaigns"
           body="Create a campaign with a combined-odds target and a run length. Daily still shows compiled bookmaker prices on every match."
         />
-      ) : loading ? (
+      ) : loading && campaigns.length === 0 ? (
         <View style={styles.stack}>
           <Text variant="bodySmall" tone="secondary">
-            Loading your campaigns and settling finished days…
+            Loading your campaigns…
           </Text>
           <CampaignCardSkeleton />
           <CampaignCardSkeleton />
@@ -140,11 +174,12 @@ export default function CampaignsScreen() {
       ) : loadError && campaigns.length === 0 ? (
         <EmptyState
           title="Campaigns aren’t loading"
-          body="The prediction service didn’t answer. Just after a restart it spends a moment collecting fixtures and prices, so this can need a second try."
+          body="We couldn’t refresh your campaigns. Your saved campaigns are safe; try again in a moment."
           action={<Button label="Try again" onPress={retry} />}
         />
       ) : (
         <View style={styles.stack}>
+          {win ? <CampaignDayWon campaign={win.campaign} day={win.day} onDone={dismiss} /> : null}
           <SegmentedTabs
             appearance="underline"
             accessibilityLabel="Campaign views"
@@ -164,6 +199,7 @@ export default function CampaignsScreen() {
                       campaign={campaign}
                       timeZone={timeZone}
                       onMore={() => openActions(campaign.id)}
+                      revealDayIndex={win?.campaign.id === campaign.id ? win.day.dayIndex : undefined}
                     />
                   </View>
                 ))}
@@ -182,8 +218,35 @@ export default function CampaignsScreen() {
                 const range = campaign.startDate
                   ? formatCampaignRange(campaign.startDate, campaign.days, timeZone)
                   : null;
+                const remove = () => {
+                  setRemovingId(campaign.id);
+                  deleteCampaign(campaign.id)
+                    .then(() => {
+                      if (openHistoryId === campaign.id) setOpenHistoryId(null);
+                      refreshAll();
+                      setRemovingId(null);
+                      showToast('Campaign removed', { tone: 'success' });
+                    })
+                    .catch(() => {
+                      if (campaign.id.startsWith('campaign-demo')) {
+                        setCampaigns((current) =>
+                          current.filter((item) => item.id !== campaign.id),
+                        );
+                        setRemovingId(null);
+                        showToast('Campaign removed', { tone: 'success' });
+                        return;
+                      }
+                      setRemovingId(null);
+                      showToast("Couldn't remove that campaign", { tone: 'error' });
+                    });
+                };
                 return (
-                  <View key={campaign.id} style={styles.historyCard}>
+                  <SwipeToRemove
+                    key={campaign.id}
+                    onRemove={remove}
+                    busy={removingId === campaign.id}
+                    accessibilityLabel={`${campaignTitle(campaign)}, ${campaign.status}`}>
+                  <View style={styles.historyCard}>
                     <Text variant="h3">{campaignTitle(campaign)}</Text>
                     <Text variant="bodySmall" tone="secondary">
                       {range ? `${range} · ` : ''}
@@ -237,44 +300,19 @@ export default function CampaignsScreen() {
                           }}
                         />
                       ) : null}
-                      <Button
-                        label="Remove"
-                        variant="tertiary"
-                        compact
-                        loading={removingId === campaign.id}
-                        onPress={() => {
-                          setRemovingId(campaign.id);
-                          deleteCampaign(campaign.id)
-                            .then(() => {
-                              if (openHistoryId === campaign.id) setOpenHistoryId(null);
-                              refreshAll();
-                              setRemovingId(null);
-                              showToast('Campaign removed', { tone: 'success' });
-                            })
-                            .catch(() => {
-                              if (campaign.id.startsWith('campaign-demo')) {
-                                setCampaigns((current) => current.filter((item) => item.id !== campaign.id));
-                                setRemovingId(null);
-                                showToast('Campaign removed', { tone: 'success' });
-                                return;
-                              }
-                              setRemovingId(null);
-                              showToast("Couldn't remove that campaign", { tone: 'error' });
-                            });
-                        }}
-                      />
                     </View>
                     {open ? (
                       <CampaignDayBoard campaign={campaign} timeZone={timeZone} manageable={false} />
                     ) : null}
                   </View>
+                  </SwipeToRemove>
                 );
               })}
             </View>
           ) : (
             <EmptyState
               title="No campaign history"
-              body="Stopped campaigns stay here so you can review past days. Restore brings a stopped campaign back to Active alongside any others still running. Removing deletes it."
+              body="Stopped campaigns stay here so you can review past days. Restore brings a stopped campaign back to Active alongside any others still running. Swipe a campaign left to delete it."
             />
           )}
           <Sheet

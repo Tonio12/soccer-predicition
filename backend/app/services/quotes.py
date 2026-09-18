@@ -154,4 +154,13 @@ def screen_selection(
         return "insufficient_value"
     if forecast.evidence.get("h2h_conflict_selection") == selection:
         return "h2h_conflict"
+    from app.services.count_mismatch import mismatch_under_reason
+    from app.services.goals_ou_form import goals_over_reason
+
+    mismatch_reason = mismatch_under_reason(forecast, selection)
+    if mismatch_reason:
+        return mismatch_reason
+    over_reason = goals_over_reason(forecast, selection)
+    if over_reason:
+        return over_reason
     return None

@@ -7,7 +7,7 @@ import httpx
 from sqlalchemy import text
 
 from app.config import settings
-from app.models import Match, StatisticsJob, StatPayload
+from app.models import LIVE_PROVIDERS, Match, StatisticsJob, StatPayload
 from app.services.evidence import now_utc, utc
 from app.services.match_data import upcoming_team_history_ids
 from app.services.statistics_feed import SCHEMA_VERSION, ingest_statistics
@@ -139,7 +139,7 @@ def coverage_report(db):
     finished = (
         db.query(Match)
         .filter(
-            Match.provider == "football-data",
+            Match.provider.in_(LIVE_PROVIDERS),
             Match.status == "finished",
             Match.kickoff_utc < at,
             Match.kickoff_utc > at - timedelta(days=1095),

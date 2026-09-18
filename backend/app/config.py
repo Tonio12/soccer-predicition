@@ -27,6 +27,35 @@ class Settings(BaseSettings):
     prediction_half_life_days: float = 180.0
     prediction_history_days: int = 1095
     prediction_min_team_matches: int = 8
+    # Count markets (shots, corners, saves, …) follow recent form, not a three-year
+    # archive: personnel and style change faster than 1x2 strength.
+    count_half_life_days: float = 45.0
+    count_history_matches: int = 6
+    count_search_matches: int = 16
+    count_min_team_matches: int = 5
+    count_shrinkage_prior: float = 3.0
+    count_league_min_matches: int = 12
+    # Strong sides over-produce shots and goals against weak ones; do not cap the
+    # favorite at its mixed-opposition average. Corners stay off this path.
+    # PPG units are (home−away)/3.
+    count_mismatch_min_ppg: float = 0.25
+    count_mismatch_boost: float = 0.70
+    count_mismatch_boost_cap: float = 0.40
+    count_mismatch_dispersion: float = 0.18
+    count_mismatch_under_line_factor: float = 1.20
+    # Headline/campaigns prefer the 1x2 win when one side is clearly in front
+    # and has actually been winning, not when a total merely has a higher %.
+    favorite_win_min_probability: float = 0.58
+    favorite_win_min_gap: float = 0.20
+    favorite_win_form_matches: int = 5
+    favorite_win_min_wins: int = 4
+    # Club strength = league mean + residual. Never a ladder of leagues.
+    club_rating_half_life_days: float = 180.0
+    club_rating_gd_cap: float = 4.0
+    club_rating_prior: float = 4.0
+    club_rating_shrink_matches: float = 8.0
+    club_rating_min_league_teams: int = 4
+    club_rating_min_gap: float = 0.25
     selection_min_ev: float = 0.02
     selection_probability_buffer: float = 0.05
     selection_require_validated_model: bool = False
@@ -51,6 +80,19 @@ class Settings(BaseSettings):
     # Soft L2 weight for supporting stats (shots/xG → goals); never exceeds this.
     support_blend_max_weight: float = 0.25
     support_min_team_fields: int = 3
+    # Goals over/under mixer: last-five GPG, goals conceded, line-hit rate, and xG
+    # each vote. Missing components are dropped and the rest re-normalized.
+    goals_ou_form_matches: int = 5
+    goals_ou_form_min_matches: int = 3
+    goals_ou_baseline_weight: float = 0.35
+    goals_ou_rates_weight: float = 0.30
+    goals_ou_line_weight: float = 0.25
+    goals_ou_xg_weight: float = 0.10
+    # Skip Over when season scored+conceded is not clearly above the line (grind).
+    # A side that scores a lot still allows Over even if the other is tight.
+    # Easy Overs in an open game stay eligible; only the grind is withheld.
+    goals_ou_tight_over_gap: float = 0.75
+    goals_ou_h2h_blend_max_weight: float = 0.20
     # Cap API-Football statistic calls when enriching H2H meetings.
     h2h_statistics_request_limit: int = 5
     # A final score is public once the match is over, so archived results are dated
@@ -74,6 +116,9 @@ class Settings(BaseSettings):
     # retrying a season the provider plan refused.
     history_seasons: int = 3
     history_retry_hours: int = 168
+    # Public SportyBet share codes for published campaign days. Disabled in tests.
+    sportybet_enabled: bool = True
+    sportybet_country: str = "ng"
 
 
 settings = Settings()

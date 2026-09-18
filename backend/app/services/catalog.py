@@ -4,12 +4,21 @@ import math
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session, aliased, joinedload, selectinload
 
-from app.models import BoycottLog, Forecast, Match, MatchStat, MarketSelection, StatObservation
+from app.models import (
+    BoycottLog,
+    Forecast,
+    LIVE_PROVIDERS,
+    Match,
+    MatchStat,
+    MarketSelection,
+    StatObservation,
+)
 from app.modeling.training import DEFAULT_MARKETS
 from app.modeling.team_context import public_snapshot
 from app.services.quotes import latest_batches, screen_selection
 from app.services.poisson import latest_forecast
 from app.services.market_specs import is_pro_market, market_label, parse_market
+from app.services.favorite_win import consistent_favorite_side, is_favorite_win
 from app.services.evidence import now_utc
 from app.config import settings
 from app.schemas import (
@@ -144,6 +153,16 @@ def _goal_avg(
 
 
 PREFERRED_BOOKS = ("Bet365", "1xBet")
+
+
+def selection_title(match: Match, market: str, selection: str) -> str:
+    if market == "1x2" and selection == "home" and match.home_team:
+        return f"{match.home_team.name} win"
+    if market == "1x2" and selection == "away" and match.away_team:
+        return f"{match.away_team.name} win"
+    return market_label(market, selection)
+
+
 CANDIDATE_REASONS = {
     "odds_too_long": "Withheld because market odds were unusually long versus the model.",
     "book_disagreement": "Withheld because bookmakers disagreed too widely.",
@@ -157,6 +176,9 @@ CANDIDATE_REASONS = {
     "not_prematch": "Withheld because the match is no longer pre-match.",
     "mismatched_evidence": "Withheld because forecast and quote evidence do not match.",
     "h2h_conflict": "Withheld because recent head-to-head results conflict with this selection.",
+    "cheap_goals_over": "Withheld because this over line is a goal below the form total. 1-1 already cashes Over 1.5.",
+    "tight_goals_over": "Withheld because season scoring and conceding do not clearly clear this over line.",
+    "mismatch_under_uncapped": "Withheld because the favorite’s shot or goal rate is not capped against a weaker side.",
 }
 STAT_FIELDS = (
     ("shots", "Shots", None),
@@ -355,12 +377,19 @@ def _evidence_layers_out(db: Session, match: Match) -> EvidenceLayersOut | None:
             continue
         support = layers.get("support") or {}
         h2h = layers.get("h2h") or {}
+        form = layers.get("form") or {}
         gates = layers.get("gates") or {}
         baseline = layers.get("baseline") or {}
         parts = []
         sw = support.get("weight") if support.get("applied") else None
         hw = h2h.get("weight") if h2h.get("applied") else None
-        if sw:
+        if form.get("applied"):
+            weights = form.get("weights") or {}
+            parts.append(
+                "form "
+                + ", ".join(f"{name} {value:g}" for name, value in weights.items())
+            )
+        elif sw:
             parts.append(f"support weight {sw:g}")
         elif support.get("skipped"):
             parts.append(f"support skipped ({support['skipped']})")
@@ -416,12 +445,21 @@ def _selection_candidates(
             MarketSelection.published.is_(True),
         )
     }
+    forecasts = _latest_forecasts(db, match.id)
+    favorite = consistent_favorite_side(
+        db,
+        match,
+        (forecasts.get("1x2").calibrated if forecasts.get("1x2") else None),
+        at,
+    )
     out = []
-    for market, forecast in _latest_forecasts(db, match.id).items():
+    for market, forecast in forecasts.items():
         spec = parse_market(market)
         if not spec or market not in markets or not forecast.calibrated:
             continue
         selection = max(forecast.calibrated, key=forecast.calibrated.get)
+        if market == "1x2" and favorite in {"home", "away"}:
+            selection = favorite
         probability = forecast.calibrated[selection]
         if probability is None or not math.isfinite(probability):
             continue
@@ -459,7 +497,7 @@ def _selection_candidates(
                 market=market,
                 family=spec.family,
                 selection=selection,
-                label=f"{market_label(market, selection)} · {model_percent(probability)}% model probability",
+                label=f"{selection_title(match, market, selection)} · {model_percent(probability)}% model probability",
                 probability=probability,
                 quotedOdds=odds,
                 book=book,
@@ -468,7 +506,14 @@ def _selection_candidates(
                 isProMarket=is_pro_market(market),
             )
         )
-    out.sort(key=lambda item: item.probability, reverse=True)
+    out.sort(
+        key=lambda item: (
+            is_favorite_win(item.market, item.selection, favorite)
+            and item.status in {"priced", "published"},
+            item.probability,
+        ),
+        reverse=True,
+    )
     return out
 
 
@@ -477,7 +522,7 @@ def _candidates(db: Session, match: Match, at, batches: dict) -> list[CandidateO
 
 
 def _headline_pick(db: Session, match: Match, at, batches: dict) -> HeadlinePickOut | None:
-    """Most likely priced selection across every supported market for this fixture."""
+    """Priced favourite win when that side is clear and winning; otherwise highest %."""
     priced = [
         item
         for item in _selection_candidates(db, match, HEADLINE_MARKETS, at, batches)
@@ -741,8 +786,8 @@ def list_bundles(
         )
     if competition:
         query = query.filter(Match.competition_id == competition)
-    if db.query(Match.id).filter(Match.provider == "football-data").first() is not None:
-        query = query.filter(Match.provider == "football-data")
+    if db.query(Match.id).filter(Match.provider.in_(LIVE_PROVIDERS)).first() is not None:
+        query = query.filter(Match.provider.in_(LIVE_PROVIDERS))
     rows = query.order_by(Match.kickoff_utc.asc()).all()
     return [
         bundle

@@ -169,6 +169,15 @@ class StakeDoubleLegOut(BaseModel):
     kickoffUtc: str | None = None
 
 
+class BookingCodeOut(BaseModel):
+    book: str = "SportyBet"
+    country: str = "ng"
+    code: str | None = None
+    shareUrl: str | None = None
+    status: str = "pending"
+    note: str
+
+
 class StakeDoubleOut(BaseModel):
     book: str
     targetOdds: float = 2.0
@@ -177,6 +186,7 @@ class StakeDoubleOut(BaseModel):
     dayKey: str | None = None
     campaignDayIndex: int | None = None
     campaignDays: int | None = None
+    sportybet: BookingCodeOut | None = None
     legs: list[StakeDoubleLegOut] = Field(default_factory=list)
 
 
@@ -242,6 +252,7 @@ class CampaignDayOut(BaseModel):
     status: str
     combinedOdds: float | None = None
     book: str | None = None
+    sportybet: BookingCodeOut | None = None
     legs: list[CampaignLegOut] = Field(default_factory=list)
 
 

@@ -15,6 +15,9 @@ def bootstrap_phase7(db, refill_campaign=False, live_odds=False):
     markets = refresh_extra_markets(db)
     fill_campaign(db)
     db.commit()
+    from app.services.sportybet import book_campaign_slips_isolated
+
+    book_campaign_slips_isolated()
     return {
         "dataCollection": collection,
         "liveOdds": captured,

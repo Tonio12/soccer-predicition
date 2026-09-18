@@ -2,8 +2,9 @@ import time
 from datetime import timedelta
 
 from app.config import settings
-from app.models import Match, ResultObservation, StatObservation
+from app.models import LIVE_PROVIDERS, Match, ResultObservation, StatObservation
 from app.services.evidence import results_as_of, stats_as_of, utc
+from app.services.market_specs import is_stat_family
 from app.services.statistics_feed import STAT_NAMES
 
 SAMPLE_FIELDS = ("goals", *sorted(set(STAT_NAMES.values())))
@@ -157,19 +158,16 @@ def add_features(rows):
 def team_recent_matches(db, team_id, cutoff, limit=None, demo=False):
     """Last finished matches for one team before the decision cutoff."""
     limit = limit or settings.team_history_matches
-    provider = "bootstrap" if demo else "football-data"
-    return (
-        db.query(Match)
-        .filter(
-            Match.provider == provider,
-            Match.status == "finished",
-            Match.kickoff_utc < utc(cutoff),
-            (Match.home_team_id == team_id) | (Match.away_team_id == team_id),
-        )
-        .order_by(Match.kickoff_utc.desc())
-        .limit(limit)
-        .all()
+    query = db.query(Match).filter(
+        Match.status == "finished",
+        Match.kickoff_utc < utc(cutoff),
+        (Match.home_team_id == team_id) | (Match.away_team_id == team_id),
     )
+    if demo:
+        query = query.filter(Match.provider == "bootstrap")
+    else:
+        query = query.filter(Match.provider.in_(LIVE_PROVIDERS))
+    return query.order_by(Match.kickoff_utc.desc()).limit(limit).all()
 
 
 def _latest_results(db, match_ids, cutoff, demo=False):
@@ -218,16 +216,27 @@ def match_sample(db, match, cutoff, family="goals", per_team=None, demo=False):
 
     Live serving uses this sample instead of a multi-year competition archive.
     Missing statistics stay absent; they are never filled with zeros.
+    Count families keep only each side's most recent matches that actually
+    recorded the field, so last season's shot rate cannot dominate.
     """
     at = utc(cutoff)
-    limit = per_team or settings.team_history_matches
+    search = per_team or (
+        settings.count_search_matches
+        if is_stat_family(family)
+        else settings.team_history_matches
+    )
+    keep = per_team or (
+        settings.count_history_matches
+        if is_stat_family(family)
+        else settings.team_history_matches
+    )
     by_team = {
-        team: team_recent_matches(db, team, at, limit, demo)
+        team: team_recent_matches(db, team, at, search, demo)
         for team in (match.home_team_id, match.away_team_id)
     }
     ordered = []
     seen = set()
-    for index in range(limit):
+    for index in range(search):
         for team in (match.home_team_id, match.away_team_id):
             history = by_team[team]
             if index >= len(history):
@@ -284,6 +293,18 @@ def match_sample(db, match, cutoff, family="goals", per_team=None, demo=False):
                 observation_ids=[home.id, away.id],
             )
         )
+    if is_stat_family(family):
+        used = {match.home_team_id: 0, match.away_team_id: 0}
+        capped = []
+        for row in rows:
+            sides = [team for team in (row["home"], row["away"]) if team in used]
+            if sides and all(used[team] >= keep for team in sides):
+                continue
+            capped.append(row)
+            for team in sides:
+                used[team] += 1
+        rows = capped
+        match_ids = [row["id"] for row in rows]
     meetings = [
         item
         for item in ordered
@@ -308,6 +329,10 @@ def match_sample(db, match, cutoff, family="goals", per_team=None, demo=False):
                 if (stat := stats.get((item.id, team))) is not None
                 and (stat.values or {}).get(field) is not None
             )
+        if is_stat_family(family):
+            fields[family] = sum(
+                1 for row in rows if team in (row["home"], row["away"])
+            )
         coverage[prefix] = {
             "matches": len(recent),
             "fields": fields,
@@ -318,7 +343,7 @@ def match_sample(db, match, cutoff, family="goals", per_team=None, demo=False):
         "coverage": coverage,
         "match_ids": match_ids,
         "mode": "fixture_sample",
-        "per_team": limit,
+        "per_team": keep,
         "team_matches": {
             match.home_team_id: len(by_team[match.home_team_id]),
             match.away_team_id: len(by_team[match.away_team_id]),

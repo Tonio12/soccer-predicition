@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { CampaignTrack } from '@/src/components/soccer/CampaignTrack';
+import { CampaignDayWon } from '@/src/components/soccer/CampaignDayWon';
 import { MarketCard } from '@/src/components/soccer/MarketCard';
 import { MatchCard } from '@/src/components/soccer/MatchCard';
 import { MatchHeader } from '@/src/components/soccer/MatchHeader';
@@ -21,7 +22,7 @@ import { Screen } from '@/src/components/ui/Screen';
 import { SearchField } from '@/src/components/ui/SearchField';
 import { SegmentedTabs } from '@/src/components/ui/SegmentedTabs';
 import { Sheet } from '@/src/components/ui/Sheet';
-import { MatchCardSkeleton } from '@/src/components/ui/Skeleton';
+import { CombinationSkeleton, MatchCardSkeleton } from '@/src/components/ui/Skeleton';
 import { Text } from '@/src/components/ui/Text';
 import { buildDemoCatalog } from '@/src/data/demo';
 import { space } from '@/src/theme/tokens';
@@ -37,6 +38,7 @@ export default function GalleryScreen() {
   const [email, setEmail] = useState('');
   const [sheetOpen, setSheetOpen] = useState(false);
   const [chipOn, setChipOn] = useState(true);
+  const [wonOpen, setWonOpen] = useState(false);
   const valid = catalog[0];
   const missingPrediction = catalog.find((item) => item.prediction === null) ?? catalog[5];
   const invalid = catalog.find((item) => item.probabilitiesInvalid) ?? catalog[8];
@@ -91,6 +93,7 @@ export default function GalleryScreen() {
 
       <Section title="States">
         <MatchCardSkeleton />
+        <CombinationSkeleton />
         <EmptyState title="Empty" body="There is nothing to show yet." action={<Button label="Explore matches" />} />
         <ErrorState body="The demo request failed." onRetry={() => undefined} />
       </Section>
@@ -159,6 +162,40 @@ export default function GalleryScreen() {
           }}
           timeZone={timeZone}
         />
+        <Button label="Play day-won motion" variant="secondary" onPress={() => setWonOpen(true)} />
+        {wonOpen ? (
+          <CampaignDayWon
+            campaign={{
+              id: 'gallery-campaign',
+              name: '2.00 odds rollover · 7 days',
+              status: 'live',
+              days: 7,
+              oddsMin: 1.7,
+              oddsMax: 2.4,
+              targetOdds: 2,
+              currentDayIndex: 2,
+              legs: [],
+            }}
+            day={{
+              dayIndex: 1,
+              date: '',
+              status: 'won',
+              combinedOdds: 2.04,
+              book: 'Demo prices',
+              legs: catalog.slice(0, 3).map((bundle, index) => ({
+                dayIndex: 1,
+                matchId: bundle.match.id,
+                label: `${bundle.match.home.name} vs ${bundle.match.away.name} · ${bundle.match.home.name}`,
+                market: '1x2',
+                probability: 0.72,
+                fairOdds: 1.25 + index * 0.08,
+                status: 'won',
+                kickoffUtc: bundle.match.kickoffUtc,
+              })),
+            }}
+            onDone={() => setWonOpen(false)}
+          />
+        ) : null}
       </Section>
 
       <Sheet visible={sheetOpen} title="Filter example" onClose={() => setSheetOpen(false)}>

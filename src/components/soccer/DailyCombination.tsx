@@ -1,3 +1,4 @@
+import { displayTeamName } from '../../lib/teamNames';
 import { useRouter } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '../ui/Text';
@@ -11,6 +12,8 @@ import { useSaved } from '../../store/saved';
 import { useSettings } from '../../store/settings';
 import { formatKickoff, todayKey } from '../../lib/datetime';
 import { combinationHeading, marketTitle, resolveCombination, selectionLabel } from '../../lib/combination';
+import { CombinationSkeleton } from '../ui/Skeleton';
+import { SportyBetCode } from './SportyBetCode';
 
 export function DailyCombination({ expanded = false }: { expanded?: boolean }) {
   const router = useRouter();
@@ -25,37 +28,37 @@ export function DailyCombination({ expanded = false }: { expanded?: boolean }) {
 
   const unreachable = Boolean(error) && !loading && !campaign && bundles.length === 0;
 
+  if (loading && !combination) {
+    return <CombinationSkeleton expanded={expanded} />;
+  }
+
   if (!combination) return (
     <View style={styles.card}>
       <View style={styles.section}>
         <Text variant="h2">
-          {loading ? 'Loading today' : unreachable ? 'Nothing loaded yet' : campaign ? heading : 'No campaign yet'}
+          {unreachable ? 'Selections unavailable' : campaign ? heading : 'No campaign yet'}
         </Text>
         <Text tone="secondary">
-          {loading
-            ? 'Finding selections…'
-            : unreachable
-              ? 'The prediction service didn’t answer, so no saved campaign or prices are on screen.'
-              : !campaign
-                ? 'Create a campaign to build a daily combination from bookmaker prices.'
-                : lookingAhead
-                  ? 'Tomorrow’s combination is building from that day’s bookmaker prices.'
-                  : stakeDouble?.status === 'complete'
-                    ? 'This day’s fixtures have finished.'
-                    : 'No eligible combination yet for this day.'}
+          {unreachable
+            ? 'We couldn’t load your matchday selections.'
+            : !campaign
+              ? 'Create a campaign to build a daily combination from bookmaker prices.'
+              : lookingAhead
+                ? 'Tomorrow’s combination is building from that day’s bookmaker prices.'
+                : stakeDouble?.status === 'complete'
+                  ? 'This day’s fixtures have finished.'
+                  : 'No eligible combination yet for this day.'}
         </Text>
         <Text variant="bodySmall" tone="secondary">
-          {loading
-            ? 'Loading the latest catalog and market prices. A fresh start collects fixtures and prices first, so this can take a moment.'
-            : unreachable
-              ? 'Your campaigns are stored on the server and reappear once it responds.'
-              : !campaign
-                ? 'Choose a combined-odds target and how many days to run. Today and tomorrow stay open so the next slip can fill from live bookmaker prices.'
-                : lookingAhead
-                  ? `Day ${dayIndex ?? 2} of ${dayCount ?? campaign.days} is available from tomorrow’s fixtures and prices.`
-                  : 'A combination appears when enough remaining matches have bookmaker prices that multiply near your target.'}
+          {unreachable
+            ? 'Try again to reconnect.'
+            : !campaign
+              ? 'Choose your target odds and campaign length to get started.'
+              : lookingAhead
+                ? `Day ${dayIndex ?? 2} of ${dayCount ?? campaign.days} is available from tomorrow’s fixtures and prices.`
+                : 'A combination appears when enough remaining matches have bookmaker prices that multiply near your target.'}
         </Text>
-        {loading ? null : unreachable ? (
+        {unreachable ? (
           <Button label="Try again" onPress={() => reload()} />
         ) : (
           <Button
@@ -66,6 +69,24 @@ export function DailyCombination({ expanded = false }: { expanded?: boolean }) {
       </View>
     </View>
   );
+
+  if (!expanded) return <View style={journal.stack}>
+    <View style={journal.heading}><View style={journal.copy}><Text variant="h2">{heading}</Text><Text variant="bodySmall" tone="secondary">{combination.legs.length} picks · {combination.book}</Text></View><View style={journal.total}><Text variant="caption" tone="secondary">Combined odds</Text><Text variant="score" tone="accent">{combination.combinedOdds.toFixed(2)}</Text></View></View>
+    {combination.legs.map(({ leg, bundle }) => <Pressable key={leg.matchId} accessibilityRole="link" accessibilityLabel={`Analyze ${bundle.match.home.name} versus ${bundle.match.away.name}, ${selectionLabel(leg)}, odds ${leg.odds.toFixed(2)}`} onPress={() => router.push(`/match/${leg.matchId}`)} style={({pressed}) => [journal.row, pressed && styles.pressed]}>
+      <View style={journal.crests}><Crest name={bundle.match.home.name} uri={bundle.match.home.crestUrl} size={layout.crestCard} /><Crest name={bundle.match.away.name} uri={bundle.match.away.crestUrl} size={layout.crestCard} /></View>
+      <View style={journal.copy}><Text variant="label">{displayTeamName(bundle.match.home.name)}{'\n'}{displayTeamName(bundle.match.away.name)}</Text><Text variant="bodySmall">{selectionLabel(leg)}</Text><Text variant="caption" tone="secondary">{leg.modelP != null && Number.isFinite(leg.modelP) ? `${Math.round(leg.modelP * 100)}% model probability` : 'Probability unavailable'}</Text></View>
+      <Text variant="h3" tone="accent" style={journal.price}>{leg.odds.toFixed(2)}</Text><Icon name="chevron" color={color.text.muted} />
+    </Pressable>)}
+    <Button label="View analysis" icon={<Icon name="arrow" color={color.accent.onPrimary} />} onPress={() => router.push('/combination')} />
+    <SportyBetCode
+      key={`${campaign?.id ?? 'home'}-${dayIndex ?? 0}`}
+      booking={stakeDouble?.sportybet}
+      labels={combination.legs.map(({ leg, bundle }) => `${bundle.match.home.name} vs ${bundle.match.away.name} · ${selectionLabel(leg)}`)}
+      campaignId={campaign?.id}
+      dayIndex={dayIndex}
+    />
+    <Text variant="caption" tone="muted" style={styles.center}>{usingDemo ? 'Demo data · Illustrative selections' : 'Model estimates · See analysis for evidence and validation'}</Text>
+  </View>;
 
   const markets = new Set(combination.legs.map(({ leg }) => leg.market)).size;
   return (
@@ -125,6 +146,13 @@ export function DailyCombination({ expanded = false }: { expanded?: boolean }) {
           <Text variant="caption" tone="secondary" style={styles.flex}>{usingDemo ? 'Illustrative prices and statistics · Demo data' : 'Quoted prices can change. Review the match data before following a selection.'}</Text>
         </View>
         {!expanded && <Button label="View combination" icon={<Icon name="arrow" color={color.accent.onPrimary} />} onPress={() => router.push('/combination')} />}
+        <SportyBetCode
+          key={`${campaign?.id ?? 'home'}-${dayIndex ?? 0}-expanded`}
+          booking={stakeDouble?.sportybet}
+          labels={combination.legs.map(({ leg, bundle }) => `${bundle.match.home.name} vs ${bundle.match.away.name} · ${selectionLabel(leg)}`)}
+          campaignId={campaign?.id}
+          dayIndex={dayIndex}
+        />
         <Text variant="caption" tone="muted" style={styles.center}>All selections must win. Void selections follow the provider’s rules.</Text>
       </View>
     </View>
@@ -153,4 +181,14 @@ const styles = StyleSheet.create({
   center: { textAlign: 'center' },
   pressed: { backgroundColor: color.bg.elevated },
   evidence: { backgroundColor: color.bg.canvas, borderRadius: radius.input, padding: space[12], gap: space[8] },
+});
+
+const journal = StyleSheet.create({
+  stack: { gap: space[12] },
+  heading: { flexDirection: 'row', alignItems: 'center', gap: space[8], flexWrap: 'wrap' },
+  copy: { flex: 1, minWidth: 100, gap: space[4] },
+  total: { alignItems: 'flex-end' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space[8], paddingVertical: space[12], borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.border.subtle },
+  crests: { gap: space[8] },
+  price: { backgroundColor: color.accent.subtle, padding: space[8], borderRadius: radius.input, fontVariant: ['tabular-nums'] },
 });

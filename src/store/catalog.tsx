@@ -2,7 +2,7 @@ import NetInfo from '@react-native-community/netinfo';
 import type { ReactNode } from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
-import { fetchCatalog } from '@/src/api/client';
+import { fetchCatalog, isAbortError } from '@/src/api/client';
 import { useToast } from '@/src/components/ui/Toast';
 import { hasVisiblePick } from '@/src/lib/probabilities';
 import type { Campaign, MatchBundle, StakeDouble } from '@/src/types/football';
@@ -26,7 +26,7 @@ type CatalogContextValue = {
 const CatalogContext = createContext<CatalogContextValue | null>(null);
 
 export function CatalogProvider({ children }: { children: ReactNode }) {
-  const { timeZone } = useSettings();
+  const { timeZone, ready } = useSettings();
   const { showToast } = useToast();
   const [bundles, setBundles] = useState<MatchBundle[]>([]);
   const [stakeDouble, setStakeDouble] = useState<StakeDouble | null>(null);
@@ -51,6 +51,7 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
 
     fetchCatalog(controller.signal, timeZone)
       .then((payload) => {
+        if (controller.signal.aborted) return;
         setBundles(payload.bundles.filter(hasVisiblePick));
         setStakeDouble(payload.stakeDouble ?? null);
         setCampaign(payload.campaign ?? null);
@@ -62,7 +63,7 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
         firstLoadDone.current = true;
       })
       .catch((err: unknown) => {
-        if (err instanceof Error && err.name === 'AbortError') return;
+        if (isAbortError(err) || controller.signal.aborted) return;
         setError("Couldn't load the latest matches");
         setLoading(false);
         firstLoadDone.current = true;
@@ -82,9 +83,10 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
+    if (!ready) return undefined;
     const controller = load();
     return () => controller.abort();
-  }, [load]);
+  }, [load, ready]);
 
   useEffect(() => {
     const sub = NetInfo.addEventListener((state) => {

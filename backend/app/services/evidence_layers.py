@@ -1,7 +1,8 @@
 """Layered evidence on top of the family baseline before selection.
 
 L1 = family matchup (baseline / artifact) — produced by make_forecast.
-L2 = supporting stats soft adjust (goals ← shots/xG).
+L2 = goals over/under form mixer (GPG, goals conceded, last-five line hits, xG)
+     or shots/xG support for 1x2 / BTTS.
 L3 = head-to-head residual blend + conflict cap.
 L4 = gates recorded for catalog withhold (never inflate probabilities).
 """
@@ -11,6 +12,7 @@ from __future__ import annotations
 from app.config import settings
 from app.modeling.core import baseline, market_probabilities, score_grid
 from app.modeling.data import match_sample
+from app.services.goals_ou_form import apply_goals_ou_form_layer, is_goals_total
 from app.services.h2h import (
     blend_probabilities,
     fixture_context,
@@ -57,7 +59,8 @@ def _support_goal_rates(db, match, at, demo: bool):
             at,
             match.home_team_id,
             match.away_team_id,
-            settings.prediction_half_life_days,
+            settings.count_half_life_days,
+            prior=settings.count_shrinkage_prior,
             league=league_means(db, match, "xg", at, demo),
         )
         if rates:
@@ -83,7 +86,8 @@ def _support_goal_rates(db, match, at, demo: bool):
         at,
         match.home_team_id,
         match.away_team_id,
-        settings.prediction_half_life_days,
+        settings.count_half_life_days,
+        prior=settings.count_shrinkage_prior,
         league=league_means(db, match, "shots", at, demo),
     )
     if not shot_rates:
@@ -196,7 +200,15 @@ def apply_h2h_layer(
         return dict(probabilities), layer
 
     context = fixture_context(db, match)
-    blended, evidence = blend_probabilities(probabilities, meetings, market, context)
+    spec = parse_market(market)
+    max_weight = (
+        settings.goals_ou_h2h_blend_max_weight
+        if spec and spec.family == "goals" and spec.scope == "total"
+        else None
+    )
+    blended, evidence = blend_probabilities(
+        probabilities, meetings, market, context, max_weight=max_weight
+    )
     if not evidence:
         layer["skipped"] = "insufficient_h2h_sample"
         return dict(probabilities), layer
@@ -226,12 +238,31 @@ def apply_evidence_layers(
     demo: bool = False,
     sufficient_data: bool = True,
 ) -> tuple[dict[str, float], dict]:
-    """Run L2 → L3 and return adjusted probabilities plus a layers evidence bundle."""
+    """Run L2 → form (totals) → L3 and return adjusted probabilities plus evidence."""
     baseline_tip = max(probabilities, key=probabilities.get)
-    support_probs, support_layer = apply_support_layer(
-        db, match, market, probabilities, at, demo=demo
-    )
-    final_probs, h2h_layer = apply_h2h_layer(db, match, market, support_probs)
+    form_layer = {"applied": False, "skipped": "not_goals_total", "weights": {}}
+    if is_goals_total(market):
+        working, form_layer = apply_goals_ou_form_layer(
+            db, match, market, probabilities, at, demo=demo
+        )
+        xg_meta = form_layer.get("xg") or {}
+        support_layer = {
+            "applied": bool(xg_meta.get("applied")),
+            "weight": form_layer.get("weights", {}).get("xg", 0.0),
+            "skipped": xg_meta.get("skipped"),
+            "source": xg_meta.get("source"),
+            "expectedHome": xg_meta.get("expectedHome"),
+            "expectedAway": xg_meta.get("expectedAway"),
+            "homeFields": xg_meta.get("homeFields"),
+            "awayFields": xg_meta.get("awayFields"),
+            "conversion": xg_meta.get("conversion"),
+            "foldedIntoForm": True,
+        }
+    else:
+        working, support_layer = apply_support_layer(
+            db, match, market, probabilities, at, demo=demo
+        )
+    final_probs, h2h_layer = apply_h2h_layer(db, match, market, working)
     conflict = (h2h_layer.get("conflict") or {}) if h2h_layer else {}
     conflict_selection = conflict.get("selection")
     gates = {
@@ -244,6 +275,7 @@ def apply_evidence_layers(
             "tip": baseline_tip,
             "probability": round(probabilities[baseline_tip], 3),
         },
+        "form": form_layer,
         "support": support_layer,
         "h2h": h2h_layer,
         "gates": gates,

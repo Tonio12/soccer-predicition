@@ -115,6 +115,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingBottom: editorial.navHeight + space[32],
+    paddingBottom: space[32],
   },
 });

@@ -57,15 +57,14 @@ export function Button({
         onBlur={() => setFocused(false)}
         style={[
           styles.base,
-          { minHeight: Math.max(height, layout.touch), height },
+          { minHeight: Math.max(height, layout.touch), paddingVertical: layout.buttonHeight / 4 },
           variantStyle(variant, hovered, pressed),
           inactive && styles.disabled,
         ]}>
         {icon ? <View style={styles.icon}>{icon}</View> : null}
         <Text
           variant="label"
-          style={{ color: labelColor(variant) }}
-          numberOfLines={1}>
+          style={{ color: labelColor(variant), flexShrink: 1, textAlign: 'center' }}>
           {label}
         </Text>
         {loading ? (

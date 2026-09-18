@@ -4,7 +4,7 @@
     "slug": "soccer-predictions",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/brand-app-icon.png",
     "scheme": "soccerpredictions",
     "userInterfaceStyle": "light",
     "ios": {
@@ -22,7 +22,7 @@
     "web": {
       "bundler": "metro",
       "output": "static",
-      "favicon": "./assets/images/favicon.png"
+      "favicon": "./assets/images/brand-favicon.png"
     },
     "plugins": [
       "expo-router",

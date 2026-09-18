@@ -1,3 +1,4 @@
+import { displayTeamName } from '@/src/lib/teamNames';
 import { useRouter } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 
@@ -31,21 +32,18 @@ export function CampaignLegRow({ leg, book }: CampaignLegRowProps) {
       onPress={() => router.push(`/match/${leg.matchId}`)}
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
         <View style={styles.crests}>
-          <Crest name={home} uri={bundle?.match.home.crestUrl} size={editorial.crestSize} />
-          <Text variant="caption" tone="muted">
-            vs
-          </Text>
-          <Crest name={away} uri={bundle?.match.away.crestUrl} size={editorial.crestSize} />
+          <Crest name={home} uri={bundle?.match.home.crestUrl} size={layout.crestCard} />
+          <Crest name={away} uri={bundle?.match.away.crestUrl} size={layout.crestCard} />
         </View>
         <View style={styles.copy}>
           <Text variant="label" numberOfLines={2}>
-            {home} vs {away}
+            {displayTeamName(home)}{'\n'}{displayTeamName(away)}
           </Text>
           <Text variant="bodySmall" numberOfLines={2}>
             {pick}
           </Text>
           <Text variant="caption" tone="secondary">
-            {book ?? 'Bet365'}
+            {book ?? 'Bookmaker unavailable'}
             {probability != null ? ` · ${probability}% model probability` : ' · Model probability unavailable'}
           </Text>
         </View>
@@ -80,7 +78,7 @@ const styles = StyleSheet.create({
   },
   crests: {
     alignItems: 'center',
-    flexDirection: 'row',
+    flexDirection: 'column',
     flexShrink: 0,
     gap: space[4],
   },

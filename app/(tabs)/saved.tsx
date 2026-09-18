@@ -7,7 +7,7 @@ import { EmptyState } from '@/src/components/ui/EmptyState';
 import { Screen } from '@/src/components/ui/Screen';
 import { Text } from '@/src/components/ui/Text';
 import { sortSaved } from '@/src/lib/filter';
-import { space } from '@/src/theme/tokens';
+import { space, editorial } from '@/src/theme/tokens';
 import { useCatalog } from '@/src/store/catalog';
 import { useSaved } from '@/src/store/saved';
 import { useSettings } from '@/src/store/settings';
@@ -21,11 +21,11 @@ export default function SavedScreen() {
   const { upcoming, completed } = sortSaved(saved);
 
   return (
-    <Screen title="Saved">
+    <Screen title="Saved" subtitle="Your football shortlist." maxWidth={editorial.columnMax}>
       {saved.length === 0 ? (
         <EmptyState
           title="No saved predictions yet"
-          body="Save a match from Home or Matches to inspect it later."
+          body="Save a match from Home or Picks to inspect it later."
           action={<Button label="Explore matches" onPress={() => router.push('/(tabs)/matches')} />}
         />
       ) : (

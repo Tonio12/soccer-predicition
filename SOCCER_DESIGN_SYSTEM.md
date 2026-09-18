@@ -4,7 +4,10 @@ Version: 2.0 · Status: implementation specification
 
 ## Selected implementation — September 2026
 
-The current visual source is `assets/concepts/saas-home/05-home-team-badges.png`. This section supersedes older assumptions below where they conflict.
+September 16 update: user selected Matchday Journal option 1 for the app-wide redesign. The source is `assets/concepts/matchday-journal.png`. Home now uses a sunset stadium with editable white heading, open selection rows, a compact campaign continuation and real upcoming fixtures. Keep the existing four destinations, source-backed probability/odds labels, and preview-plan honesty. Warm canvas #FAFBF9, forest-green accents, and Barlow Condensed on Home with Inter elsewhere. Tab/save motion is brief and respects reduced motion; sheets and native stack transitions also respect that preference.
+
+
+The current visual source is `assets/concepts/matchday-journal.png`. This section supersedes older assumptions below where they conflict.
 
 - Product: mobile subscription soccer analytics with daily multi-match combinations, individual picks, and rollover campaigns. Additional markets include corners, shots and goal kicks when supplied by the data source.
 - Light editorial theme is now active. Use `color` in `src/theme/tokens.ts`; it aliases the light palette. Forest green actions, warm white backgrounds, readable Inter body text, Barlow Condensed for the Home heading only.

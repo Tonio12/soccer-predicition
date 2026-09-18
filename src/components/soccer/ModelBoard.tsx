@@ -16,8 +16,8 @@ export function ModelBoard({ stakeDouble }: ModelBoardProps) {
         <Text variant="h2">Today’s 2.00 selections</Text>
         <Text variant="body" tone="secondary">
           Waiting for bookmaker prices so the model can pick one market per match whose combined
-          odds sit near 2.00. Prices come from Bet365 (1xBet fallback). SportyBet is not on this
-          odds feed. This is not a bet we take.
+          odds sit near 2.00. Prices come from Bet365 (1xBet fallback). When the same selections
+          can be matched on SportyBet, a booking code is shown on the campaign. This is not a bet we take.
         </Text>
       </View>
     );

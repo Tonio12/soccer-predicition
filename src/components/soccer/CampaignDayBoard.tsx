@@ -3,7 +3,9 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { CampaignHero } from '@/src/components/soccer/CampaignHero';
 import { CampaignLegRow } from '@/src/components/soccer/CampaignLegRow';
+import { SportyBetCode } from '@/src/components/soccer/SportyBetCode';
 import { Icon } from '@/src/components/ui/Icon';
+import { Landing } from '@/src/components/ui/SpringMark';
 import { Text } from '@/src/components/ui/Text';
 import {
   campaignDayAt,
@@ -11,12 +13,13 @@ import {
   combinedOdds,
   dayHeading,
   dayIsBrowsable,
+  dayIsWon,
   dayStatusCopy,
   dayStatusTone,
   targetFit,
 } from '@/src/lib/campaign';
 import { formatDateHeading, formatWeekdayShort, isoFromDateKey } from '@/src/lib/datetime';
-import { color, layout, radius, space } from '@/src/theme/tokens';
+import { color, layout, motion, radius, space } from '@/src/theme/tokens';
 import type { Campaign, CampaignDay } from '@/src/types/football';
 
 type CampaignDayBoardProps = {
@@ -24,6 +27,7 @@ type CampaignDayBoardProps = {
   timeZone: string;
   onMore?: () => void;
   manageable?: boolean;
+  revealDayIndex?: number;
 };
 
 export function CampaignDayBoard({
@@ -31,6 +35,7 @@ export function CampaignDayBoard({
   timeZone,
   onMore,
   manageable = true,
+  revealDayIndex,
 }: CampaignDayBoardProps) {
   const focusDay = campaign.currentDayIndex ?? 1;
   const days = campaignDays(campaign);
@@ -39,6 +44,10 @@ export function CampaignDayBoard({
   useEffect(() => {
     setSelectedDayIndex(focusDay);
   }, [campaign.id, focusDay]);
+
+  useEffect(() => {
+    if (revealDayIndex) setSelectedDayIndex(revealDayIndex);
+  }, [revealDayIndex]);
 
   const selected = campaignDayAt(campaign, selectedDayIndex) ?? days[0] ?? null;
   const combined = combinedOdds(selected);
@@ -130,7 +139,7 @@ function DayNavigator({
               {weekday}
             </Text>
             <Text variant="label" style={selected ? styles.chipOnAccent : undefined}>
-              {day.dayIndex}
+              Day {day.dayIndex}
             </Text>
             <Text
               variant="caption"
@@ -220,11 +229,23 @@ function DayBlock({
         </View>
       ) : day?.legs.length ? (
         <View>
-          {day.legs.map((leg) => (
-            <View key={`${leg.dayIndex}-${leg.matchId}`} style={styles.leg}>
+          {day.legs.map((leg, index) => (
+            <Landing
+              key={`${leg.dayIndex}-${leg.matchId}`}
+              delay={dayIsWon(day.status) ? index * motion.stagger : 0}
+              style={styles.leg}>
               <CampaignLegRow leg={leg} book={day.book ?? campaign.book} />
-            </View>
+            </Landing>
           ))}
+          <View style={styles.code}>
+            <SportyBetCode
+              key={`${campaign.id}-${day.dayIndex}`}
+              booking={day.sportybet}
+              labels={day.legs.map((leg) => leg.label)}
+              campaignId={campaign.id}
+              dayIndex={day.dayIndex}
+            />
+          </View>
         </View>
       ) : (
         <Text variant="bodySmall" tone="secondary">
@@ -322,5 +343,8 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: space[4],
     minWidth: 0,
+  },
+  code: {
+    paddingTop: space[16],
   },
 });

@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.schemas import CampaignCreateIn, CampaignOut, PlanOut
+from app.schemas import BookingCodeOut, CampaignCreateIn, CampaignOut, PlanOut
 from app.services.campaigns import (
     create_campaign,
     delete_campaign,
@@ -17,11 +17,32 @@ router = APIRouter(prefix="/v1", tags=["phase7"])
 
 @router.get("/campaigns", response_model=list[CampaignOut])
 def get_campaigns(timeZone: str = Query(default="UTC"), db: Session = Depends(get_db)):
+    from app.db import SessionLocal
     from app.services import warmup
 
-    # While the start-up worker settles and fills days, serve stored campaigns.
-    campaigns = list_campaigns(db, time_zone=timeZone, refresh=not warmup.warming())
+    # Ingest and day-picking stay on the worker so this list can answer immediately.
+    warmup.refresh_async(SessionLocal)
+    from app.services.sportybet import book_async
+
+    book_async()
+    campaigns = list_campaigns(db, time_zone=timeZone, refresh=False)
     return [serialize_campaign(db, campaign, timeZone) for campaign in campaigns]
+
+
+@router.get("/campaigns/{campaign_id}/sportybet", response_model=BookingCodeOut)
+def get_sportybet_code(
+    campaign_id: str,
+    dayIndex: int = Query(..., ge=1, le=14),
+    refresh: bool = Query(default=True),
+):
+    from app.services.sportybet import load_sportybet_code
+
+    # Booking talks to SportyBet on its own session so this handler never holds
+    # the request connection across HTTP.
+    out = load_sportybet_code(campaign_id, dayIndex, refresh=refresh)
+    if out is None:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+    return out
 
 
 @router.post("/campaigns", response_model=CampaignOut)

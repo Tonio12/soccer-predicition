@@ -4,11 +4,13 @@ from app.models import (
     Campaign,
     CampaignLeg,
     CampaignLegEvidence,
+    Match,
     ResultObservation,
     Settlement,
     StatObservation,
+    StatisticsJob,
 )
-from app.services.evidence import now_utc
+from app.services.evidence import now_utc, observe_result
 from app.services.market_specs import parse_market
 
 
@@ -34,9 +36,13 @@ def outcome(market, selection, home, away):
 
 def settle_campaigns(db):
     changed = 0
+    pending_stats: set[str] = set()
     for leg, evidence in db.query(CampaignLeg, CampaignLegEvidence).join(
         CampaignLegEvidence, CampaignLeg.id == CampaignLegEvidence.leg_id
     ):
+        match = leg.match or db.get(Match, leg.match_id)
+        if match and match.status in ("finished", "cancelled"):
+            observe_result(db, match)
         result = (
             db.query(ResultObservation)
             .filter_by(match_id=leg.match_id, is_demo=False)
@@ -65,9 +71,10 @@ def settle_campaigns(db):
                     .order_by(StatObservation.available_at, StatObservation.id)
                 ):
                     values[stat.team_id] = stat
-                h = values.get(leg.match.home_team_id)
-                a = values.get(leg.match.away_team_id)
+                h = values.get(leg.match.home_team_id) if leg.match else None
+                a = values.get(leg.match.away_team_id) if leg.match else None
                 if not h or not a:
+                    pending_stats.add(leg.match_id)
                     continue
                 home, away = h.values.get(spec.family), a.values.get(spec.family)
                 source["stat_ids"] = [h.id, a.id]
@@ -96,6 +103,21 @@ def settle_campaigns(db):
         )
         leg.status = status
         changed += 1
+    if pending_stats:
+        at = now_utc()
+        for match_id in pending_stats:
+            job = db.get(StatisticsJob, match_id)
+            if job is None:
+                db.add(
+                    StatisticsJob(
+                        match_id=match_id,
+                        priority=0,
+                        next_attempt=at,
+                    )
+                )
+            elif job.priority > 0:
+                job.priority = 0
+                job.next_attempt = at
     db.flush()
     for campaign in db.query(Campaign).filter(
         Campaign.status.in_(["live", "open", "complete"])

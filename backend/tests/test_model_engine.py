@@ -473,6 +473,44 @@ def test_published_campaign_freezes_and_settles(db):
     assert settle_campaigns(db) == 0
 
 
+def test_finished_scores_settle_legs_and_the_campaign_day(db):
+    from app.services.campaigns import serialize_campaign
+    from app.services.evidence import observe_existing_results
+
+    a = fixture(db, "stale-a")
+    b = fixture(db, "stale-b")
+    for match in (a, b):
+        prices(db, match)
+        forecast(db, match)
+        db.add(
+            ResultObservation(
+                match_id=match.id,
+                available_at=now_utc(),
+                source="feed",
+                status="scheduled",
+                home_score=None,
+                away_score=None,
+                is_demo=False,
+            )
+        )
+    db.commit()
+    campaign = create_campaign(db, 2.0, 1, "UTC")
+    assert campaign.legs
+    assert all(leg.status == "pending" for leg in campaign.legs)
+    for match in (a, b):
+        match.status = "finished"
+        match.home_score = 2
+        match.away_score = 0
+    db.flush()
+    assert observe_existing_results(db) == 2
+    assert settle_campaigns(db) == len(campaign.legs)
+    db.expire(campaign, ["legs", "status"])
+    assert {leg.status for leg in campaign.legs} == {"won"}
+    payload = serialize_campaign(db, campaign, "UTC")
+    assert payload.track[0].status == "won"
+    assert all(leg.status == "won" for leg in payload.track[0].legs)
+
+
 def test_stopped_campaign_can_be_restored(db):
     a = fixture(db, "restore-a")
     b = fixture(db, "restore-b")
@@ -865,6 +903,22 @@ def test_statistics_sync_end_to_end_with_verified_fixture(db, monkeypatch):
     assert db.query(StatObservation).count() == 2
     assert db.query(IngestionAttempt).one().outcome == "stored"
     assert statistics_feed.ingest_statistics(db, 1)["requests"] == 0
+
+
+def test_list_campaigns_without_refresh_skips_provider_and_advance(db, monkeypatch):
+    from app.services.campaigns import list_campaigns
+
+    hits = []
+    monkeypatch.setattr(
+        "app.services.ingest.refresh_live_snapshot",
+        lambda _db: hits.append("live") or 0,
+    )
+    monkeypatch.setattr(
+        "app.services.campaigns.advance_campaign",
+        lambda *_args, **_kwargs: hits.append("advance"),
+    )
+    assert list_campaigns(db, "UTC", refresh=False) == []
+    assert hits == []
 
 
 def test_baseline_campaigns_without_backtest_keep_quality_checks(db, monkeypatch):

@@ -79,6 +79,18 @@ def refresh(db: Session) -> None:
     refresh_upcoming_predictions(db)
     ingest_api_football_odds(db)
     refresh_extra_markets(db)
+    from app.services.campaigns import fill_campaign
+    from app.services.evidence import observe_existing_results
+
+    observe_existing_results(db)
+    from app.services.settlement import settle_campaigns
+
+    settle_campaigns(db)
+    fill_campaign(db)
+    db.commit()
+    from app.services.sportybet import book_campaign_slips_isolated
+
+    book_campaign_slips_isolated()
 
 
 def _run(session_factory: SessionFactory, step: Callable[[Session], None], initial: bool) -> None:

@@ -15,6 +15,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
 
+# Demo rows use provider "bootstrap". Live catalogs and campaigns only read these.
+LIVE_PROVIDERS = ("football-data", "api-football")
+
 
 class Competition(Base):
     __tablename__ = "competitions"
@@ -203,6 +206,29 @@ class CampaignLeg(Base):
 
     campaign: Mapped[Campaign] = relationship(back_populates="legs")
     match: Mapped[Match] = relationship()
+
+
+class CampaignBooking(Base):
+    """SportyBet share code for one published campaign day. Not a prediction ledger."""
+
+    __tablename__ = "campaign_bookings"
+    __table_args__ = (UniqueConstraint("campaign_id", "day_index"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id"), index=True)
+    day_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String, nullable=False)
+    book: Mapped[str] = mapped_column(String, default="SportyBet")
+    country: Mapped[str] = mapped_column(String, nullable=False)
+    code: Mapped[str | None] = mapped_column(String, nullable=True)
+    share_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 # Append-only evidence. Existing tables remain compatibility projections.

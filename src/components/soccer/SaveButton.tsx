@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet } from 'react-native';
 
-import { Icon } from '@/src/components/ui/Icon';
+import { MotionIcon } from '@/src/components/ui/MotionIcon';
 import { color, layout } from '@/src/theme/tokens';
 
 type SaveButtonProps = {
@@ -21,7 +21,8 @@ export function SaveButton({ saved, homeName, awayName, onToggle }: SaveButtonPr
       onPress={onToggle}
       hitSlop={4}
       style={styles.hit}>
-      <Icon
+      <MotionIcon
+        active={saved}
         name={saved ? 'bookmarkFilled' : 'bookmark'}
         color={saved ? color.accent.primary : color.text.secondary}
         size={layout.iconControl}

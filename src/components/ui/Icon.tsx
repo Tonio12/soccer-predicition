@@ -31,8 +31,11 @@ const names = {
   chevronDown: 'chevron-down',
   alert: 'alert-circle-outline',
   success: 'checkmark-circle-outline',
+  successFilled: 'checkmark-circle',
   minus: 'remove-circle-outline',
   info: 'information-circle-outline',
+  trash: 'trash-outline',
+  copy: 'copy-outline',
 } as const;
 
 type IconName = keyof typeof names;

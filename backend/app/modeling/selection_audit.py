@@ -50,6 +50,9 @@ REASONS = {
     "book_disagreement": "bookmakers disagree by more than 12 points",
     "insufficient_value": "expected value below the minimum",
     "h2h_conflict": "head-to-head record contradicts this selection",
+    "cheap_goals_over": "over sits a goal below the form total; a 1-1 already cashes it",
+    "tight_goals_over": "season scoring and conceding do not clearly clear this over line",
+    "mismatch_under_uncapped": "under is withheld because the favorite can over-produce",
     "missing_forecast": "no stored forecast for this market",
 }
 

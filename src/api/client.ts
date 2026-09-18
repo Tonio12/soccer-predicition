@@ -1,17 +1,32 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
+function lanHost(): string | null {
+  const extras = Constants as typeof Constants & {
+    expoGoConfig?: { debuggerHost?: string | null };
+  };
+  const candidates = [
+    extras.expoConfig?.hostUri,
+    extras.expoGoConfig?.debuggerHost,
+    extras.linkingUri,
+  ];
+  for (const value of candidates) {
+    const match = String(value ?? '').match(/(\d+\.\d+\.\d+\.\d+)/);
+    if (match && match[1] !== '127.0.0.1') return match[1];
+  }
+  return null;
+}
+
 function resolveApiUrl(): string {
   const configured = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8000';
   if (Platform.OS === 'web') {
     return configured;
   }
-  const hostUri = Constants.expoConfig?.hostUri ?? Constants.linkingUri ?? '';
-  const lanHost = String(hostUri).match(/(\d+\.\d+\.\d+\.\d+)/)?.[1];
-  if (lanHost && /localhost|127\.0\.0\.1/.test(configured)) {
-    return configured.replace(/localhost|127\.0\.0\.1/g, lanHost);
+  if (!/localhost|127\.0\.0\.1/.test(configured)) {
+    return configured;
   }
-  return configured;
+  const host = lanHost() ?? (Platform.OS === 'android' ? '10.0.2.2' : null);
+  return host ? configured.replace(/localhost|127\.0\.0\.1/g, host) : configured;
 }
 
 export const API_URL = resolveApiUrl();
@@ -50,6 +65,15 @@ function abortError(): Error {
   const error = new Error('Aborted');
   error.name = 'AbortError';
   return error;
+}
+
+export function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    (error as { name?: string }).name === 'AbortError'
+  );
 }
 
 async function request(
@@ -133,6 +157,28 @@ export async function fetchCampaigns(signal?: AbortSignal, timeZone = 'UTC'): Pr
     signal,
     label: 'Campaign request',
   });
+  return response.json();
+}
+
+export async function fetchSportyBetCode(
+  campaignId: string,
+  dayIndex: number,
+  signal?: AbortSignal,
+  refresh = true,
+): Promise<import('@/src/types/football').BookingCode> {
+  const params = new URLSearchParams({
+    dayIndex: String(dayIndex),
+    refresh: refresh ? 'true' : 'false',
+  });
+  const response = await request(
+    `/v1/campaigns/${encodeURIComponent(campaignId)}/sportybet?${params.toString()}`,
+    {
+      signal,
+      label: 'SportyBet code',
+      attempts: 1,
+      timeoutMs: READ_TIMEOUT_MS,
+    },
+  );
   return response.json();
 }
 

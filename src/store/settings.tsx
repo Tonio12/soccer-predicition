@@ -28,6 +28,7 @@ type SettingsContextValue = Settings & {
   toggleFavorite: (competitionId: string) => void;
   setPlan: (plan: Settings['plan']) => void;
   isPro: boolean;
+  ready: boolean;
 };
 
 const SettingsContext = createContext<SettingsContextValue | null>(null);
@@ -40,21 +41,24 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     favoriteCompetitionIds: [],
     plan: 'pro',
   });
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    AsyncStorage.getItem(KEY).then((raw) => {
-      if (!raw) return;
-      try {
-        const parsed = JSON.parse(raw) as Partial<Settings>;
-        setSettings((current) => ({
-          ...current,
-          ...parsed,
-          plan: parsed.plan === 'daily' ? 'daily' : 'pro',
-        }));
-      } catch {
-        /* ignore */
-      }
-    });
+    AsyncStorage.getItem(KEY)
+      .then((raw) => {
+        if (!raw) return;
+        try {
+          const parsed = JSON.parse(raw) as Partial<Settings>;
+          setSettings((current) => ({
+            ...current,
+            ...parsed,
+            plan: parsed.plan === 'daily' ? 'daily' : 'pro',
+          }));
+        } catch {
+          /* ignore */
+        }
+      })
+      .finally(() => setReady(true));
   }, []);
 
   const persist = useCallback((next: Settings) => {
@@ -68,6 +72,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       setTimeZone: (timeZone) => persist({ ...settings, timeZone }),
       setPlan: (plan) => persist({ ...settings, plan }),
       isPro: settings.plan === 'pro',
+      ready,
       toggleFavorite: (competitionId) => {
         const favoriteCompetitionIds = settings.favoriteCompetitionIds.includes(competitionId)
           ? settings.favoriteCompetitionIds.filter((id) => id !== competitionId)
@@ -75,7 +80,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         persist({ ...settings, favoriteCompetitionIds });
       },
     }),
-    [persist, settings],
+    [persist, ready, settings],
   );
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;

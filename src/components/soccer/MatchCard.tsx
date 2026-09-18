@@ -79,10 +79,10 @@ export function MatchCard({ bundle, timeZone, saved, onToggleSave }: MatchCardPr
             <Crest name={match.away.name} uri={match.away.crestUrl} size={layout.crestCard} />
           </View>
           <View style={styles.names}>
-            <Text variant="label" numberOfLines={1}>
+            <Text variant="label" numberOfLines={2}>
               {displayTeamName(match.home.name)}
             </Text>
-            <Text variant="label" numberOfLines={1}>
+            <Text variant="label" numberOfLines={2}>
               {displayTeamName(match.away.name)}
             </Text>
           </View>

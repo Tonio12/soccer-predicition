@@ -40,7 +40,7 @@ export const colorDark = {
 /** Light palette is stored so screens never hardcode overrides. Do not apply until requested. */
 export const colorLight = {
   bg: {
-    canvas: '#F4F7F8',
+    canvas: '#FAFBF9',
     surface: '#FFFFFF',
     elevated: '#EAF0F3',
     hover: '#DCE6EB',
@@ -78,10 +78,10 @@ export const editorial = {
   headingFamily: 'BarlowCondensed_700Bold',
   headingSize: 38,
   headingLine: 44,
-  heroHeight: 90,
+  heroHeight: 164,
   columnMax: 620,
   crestSize: 36,
-  navHeight: 72,
+  navHeight: 64,
   accentPressed: '#064B36',
   teamRed: '#D7192D',
   teamBlue: '#0759CA',
@@ -144,6 +144,10 @@ export const motion = {
   hover: 120,
   selection: 180,
   sheet: 240,
+  // Campaign-day win is a one-shot moment; springs may overshoot past the sheet duration.
+  celebrate: 520,
+  celebrateHold: 1500,
+  stagger: 60,
 } as const;
 
 export const layout = {
@@ -162,6 +166,7 @@ export const layout = {
   touch: 44,
   buttonHeight: 48,
   buttonHeightCompact: 40,
+  celebrateMark: 112,
 } as const;
 
 export const overlayShadow = {

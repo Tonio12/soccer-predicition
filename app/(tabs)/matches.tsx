@@ -141,7 +141,7 @@ export default function MatchesScreen() {
       ) : error && bundles.length === 0 ? (
         <EmptyState
           title="Matches aren’t loading"
-          body="The prediction service didn’t answer. It can take a moment after a restart while fixtures and prices are collected."
+          body="We couldn’t refresh the fixtures. Try again in a moment."
           action={<Button label="Try again" onPress={() => reload()} />}
         />
       ) : dayBundles.length === 0 ? (
@@ -165,7 +165,7 @@ export default function MatchesScreen() {
             <View key={bundle.match.id} style={showLeague ? styles.group : undefined}>
               {showLeague ? (
                 <View style={styles.groupHeader}>
-                  <Text variant="h2">{bundle.match.competition.name}</Text>
+                  <Text variant="label" style={styles.flex}>{bundle.match.competition.name}</Text>
                   {filtersActive && isFirst ? (
                     <Pressable
                       accessibilityRole="button"
@@ -292,8 +292,8 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     flexDirection: 'row',
     gap: space[12],
-    marginBottom: space[16],
-    marginTop: space[8],
+    marginBottom: space[8],
+    marginTop: space[4],
   },
   tabs: {
     flex: 1,
@@ -309,7 +309,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   list: {
-    paddingBottom: editorial.navHeight + space[32],
+    paddingBottom: space[32],
   },
   emptyLeague: {
     paddingVertical: space[16],
@@ -350,8 +350,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: space[8],
-    marginBottom: space[16],
-    marginTop: space[8],
+    marginBottom: space[8],
+    marginTop: space[4],
   },
   calendarList: {
     gap: space[8],

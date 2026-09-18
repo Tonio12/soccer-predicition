@@ -553,6 +553,7 @@ def blend_probabilities(
     meetings: list[dict],
     market: str,
     context: dict | None = None,
+    max_weight: float | None = None,
 ) -> tuple[dict[str, float], dict | None]:
     """Shrink model probabilities toward recent H2H frequencies.
 
@@ -566,7 +567,8 @@ def blend_probabilities(
     if not rates:
         return dict(model_probs), None
     h2h_probs, usable = rates
-    weight = min(settings.h2h_blend_max_weight, usable / (usable + 3.0))
+    cap = settings.h2h_blend_max_weight if max_weight is None else max_weight
+    weight = min(cap, usable / (usable + 3.0))
     tip = max(model_probs, key=model_probs.get)
     conflict = conflicting_selection(meetings, market, tip, context)
     prior_probs = smoothed_rates(h2h_probs, usable)

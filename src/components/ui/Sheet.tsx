@@ -1,3 +1,4 @@
+import { useReducedMotion } from '@/src/lib/reducedMotion';
 import type { ReactNode } from 'react';
 import { useEffect } from 'react';
 import {
@@ -23,6 +24,7 @@ type SheetProps = {
 };
 
 export function Sheet({ visible, title, onClose, children }: SheetProps) {
+  const reduced = useReducedMotion();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const centered = width >= layout.breakpointMd;
@@ -40,7 +42,7 @@ export function Sheet({ visible, title, onClose, children }: SheetProps) {
     <Modal
       visible={visible}
       transparent
-      animationType="fade"
+      animationType={reduced ? "none" : "fade"}
       onRequestClose={onClose}
       accessibilityViewIsModal>
       <View style={styles.root}>

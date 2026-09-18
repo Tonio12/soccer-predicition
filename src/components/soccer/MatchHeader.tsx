@@ -1,9 +1,10 @@
-import { StyleSheet, View } from 'react-native';
+import { ImageBackground, StyleSheet, View } from 'react-native';
 
 import { Crest } from '@/src/components/ui/Crest';
 import { Text } from '@/src/components/ui/Text';
-import { formatKickoff, statusLabel } from '@/src/lib/datetime';
-import { color, layout, space } from '@/src/theme/tokens';
+import { formatKickoffDetail, statusLabel } from '@/src/lib/datetime';
+import { pickTeamName } from '@/src/lib/teamNames';
+import { color, layout, radius, space } from '@/src/theme/tokens';
 import type { Match } from '@/src/types/football';
 
 type MatchHeaderProps = {
@@ -12,69 +13,85 @@ type MatchHeaderProps = {
 };
 
 export function MatchHeader({ match, timeZone }: MatchHeaderProps) {
-  const scoreOrKickoff =
+  const live =
+    match.status === 'live'
+      ? match.minute != null
+        ? `Live · ${match.minute}′`
+        : 'Live'
+      : null;
+  const centre =
     match.score != null
       ? `${match.score.home}–${match.score.away}`
-      : match.status === 'scheduled'
-        ? formatKickoff(match.kickoffUtc, timeZone)
-        : statusLabel(match.status);
+      : live ?? 'VS';
 
   return (
-    <View style={styles.wrap}>
-      <Text variant="caption" tone="muted">
-        {match.competition.name}
-      </Text>
-      <Text variant="bodySmall" tone="secondary">
-        {formatKickoff(match.kickoffUtc, timeZone)}
-        {match.venue ? ` · ${match.venue}` : ''}
+    <ImageBackground
+      source={require('../../../assets/images/matchday-journal-stadium.png')}
+      style={styles.hero}
+      imageStyle={styles.image}
+      accessibilityLabel={`${match.home.name} vs ${match.away.name}. ${match.competition.name}. ${live ?? formatKickoffDetail(match.kickoffUtc, timeZone)}`}>
+      <View style={styles.dim} />
+      <Text variant="caption" style={styles.meta}>
+        {match.competition.name} · {live ?? formatKickoffDetail(match.kickoffUtc, timeZone)}
+        {match.status !== 'live' && match.status !== 'scheduled' ? ` · ${statusLabel(match.status)}` : ''}
       </Text>
       <View style={styles.teams}>
         <View style={styles.team}>
           <Crest name={match.home.name} uri={match.home.crestUrl} size={layout.crestHeader} />
-          <Text variant="h2">{match.home.name}</Text>
-          <Text variant="caption" tone="muted">
-            Home
+          <Text variant="label" style={styles.teamName} numberOfLines={2}>
+            {pickTeamName(match.home.name)}
           </Text>
         </View>
-        <Text variant="score" style={styles.score}>
-          {match.score ? `${match.score.home}–${match.score.away}` : 'v'}
+        <Text variant="label" style={styles.vs}>
+          {centre}
         </Text>
-        <View style={[styles.team, styles.away]}>
+        <View style={styles.team}>
           <Crest name={match.away.name} uri={match.away.crestUrl} size={layout.crestHeader} />
-          <Text variant="h2">{match.away.name}</Text>
-          <Text variant="caption" tone="muted">
-            Away
+          <Text variant="label" style={styles.teamName} numberOfLines={2}>
+            {pickTeamName(match.away.name)}
           </Text>
         </View>
       </View>
-      <Text variant="label" tone={match.status === 'live' ? 'danger' : 'secondary'}>
-        {match.status === 'live' && match.minute != null
-          ? `Live · ${match.minute}′`
-          : scoreOrKickoff}
-      </Text>
-    </View>
+    </ImageBackground>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: {
-    gap: space[8],
+  hero: {
+    borderRadius: radius.card,
+    gap: space[16],
+    overflow: 'hidden',
+    paddingHorizontal: space[16],
+    paddingVertical: space[20],
+  },
+  image: {
+    borderRadius: radius.card,
+  },
+  dim: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: color.text.primary,
+    opacity: 0.42,
+  },
+  meta: {
+    color: color.accent.onPrimary,
+    textAlign: 'center',
   },
   teams: {
     alignItems: 'center',
     flexDirection: 'row',
     gap: space[12],
-    marginTop: space[8],
   },
   team: {
+    alignItems: 'center',
     flex: 1,
     gap: space[8],
     minWidth: 0,
   },
-  away: {
-    alignItems: 'flex-end',
+  teamName: {
+    color: color.accent.onPrimary,
+    textAlign: 'center',
   },
-  score: {
-    color: color.text.primary,
+  vs: {
+    color: color.accent.onPrimary,
   },
 });

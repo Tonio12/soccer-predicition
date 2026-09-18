@@ -20,3 +20,9 @@ def db():
     with Session(engine, autoflush=False) as session:
         yield session
     engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def disable_sportybet(monkeypatch):
+    monkeypatch.setattr("app.config.settings.sportybet_enabled", False)
+    monkeypatch.setattr("app.services.sportybet.settings.sportybet_enabled", False)

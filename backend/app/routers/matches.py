@@ -27,7 +27,10 @@ def get_matches(
     # Provider collection runs on the background worker so this answers from
     # stored fixtures and prices instead of waiting on the upstream feeds.
     warmup.refresh_async(SessionLocal)
-    list_campaigns(db, time_zone=timeZone, refresh=not warmup.warming())
+    from app.services.sportybet import book_async
+
+    book_async()
+    list_campaigns(db, time_zone=timeZone, refresh=False)
     campaign = get_active_campaign(db)
     bundles = list_bundles(db, competition=competition, status=status)
     using_demo = (

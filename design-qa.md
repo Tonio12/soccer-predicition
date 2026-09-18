@@ -1,29 +1,17 @@
-# Design QA — implementation awaiting browser verification
-
-Source visual truth: `assets/concepts/saas-home/05-home-team-badges.png`.
-Implementation: Expo app at `http://localhost:8082`, Home route.
-Intended viewport: 390 × 844, plus 320px and desktop checks.
-State: labeled demo fallback and live catalog when supplied.
-
-## Evidence
-
-- TypeScript check passed.
-- Ten combination tests passed, including distinct fixtures, multiplied prices, withheld/missing fixtures, invalid odds and mixed providers.
-- Expo production web export succeeded with all routes, fonts and the generated stadium image bundled.
-- Implementation screenshot: not yet captured. The in-app browser control tool is unavailable; permission to use Playwright fallback has been requested.
-- Full-view and focused comparisons: pending. No density normalization or measured fidelity claims are made.
-
-## Required visual checks
-
-- Typography: verify Inter body/market text and Barlow Condensed heading, wrapping and tabular odds.
-- Layout: compare badge placement, card grouping, responsive wrapping, photo crop and bottom safe area.
-- Colors: verify the new light semantic palette and interaction contrast.
-- Assets: inspect generated stadium image in its slot and paired team badges.
-- Content: verify catalog/combination states, visible demo labels and campaign labeling.
-- Interactions: Home → combination → match; save → Account → Saved; Campaigns tab; plan and timezone persistence; keyboard focus.
-
-## Known limitations
-
-Plan controls remain a local preview; no subscription billing or entitlement enforcement was added. Home uses the existing API combination and an explicitly fictional offline combination. No live campaign progress is fabricated; day-three progress is labeled demo.
+# Matchday Journal visual QA
 
 final result: blocked
+
+Selected source: assets/concepts/matchday-journal.png (853 × 1844 raster, conceptual 390 × 844 viewport).
+Native implementation: .local/journal-qa/home.png (iPhone 16 Pro screenshot 1206 × 2622; view_image may display resized).
+Comparison: .local/journal-qa/comparison.png. Source and implementation placed in one input; native system chrome cropped approximately. This is a composition comparison, not a pixel-exact viewport comparison.
+
+Confirmed: condensed brand/header typography, forest-green actions, warm canvas, sunset stadium asset and editable heading/date, thinner bottom navigation. Bookmark shortcut replaces the mock's unsupported notification bell. Real current data is required for combination rows and campaign progress.
+
+P1 blocker: simulator catalog requests settle into failure, so the populated Home state cannot be compared to the selected reference. Do not substitute invented selections to pass visual QA. A direct API request previously returned 259 bundles after 20 seconds, but that did not establish native connectivity.
+P2 fixed in code after first capture: shorten the oversized failure copy; remove fixed button height and single-line labels so large text can wrap. Recapture still required.
+P2 verification outstanding: settled Picks, Campaigns, Account, saved and match detail routes, small viewport, large text, native gestures and reduced motion. Navigation/animations are implemented but not interaction-verified.
+
+Code checks: TypeScript passed, 10 existing frontend tests passed, Expo web export passed before the last small accessibility edits. Final checks recorded in .local/journal-qa.
+
+No full visual QA pass is claimed. Native launch branding requires a rebuilt application; Expo Go does not provide a representative app launch/icon test.

@@ -14,6 +14,7 @@ from app.models import (
     CampaignLegEvidence,
     CampaignTemplate,
     Forecast,
+    LIVE_PROVIDERS,
     Match,
 )
 from app.schemas import (
@@ -23,9 +24,11 @@ from app.schemas import (
     StakeDoubleLegOut,
     StakeDoubleOut,
 )
+from app.services.sportybet import booking_out
 from app.services.poisson import latest_forecast
 from app.services.quotes import latest_batches, screen_selection
 from app.services.market_specs import market_label
+from app.services.favorite_win import consistent_favorite_side, is_favorite_win
 from app.services.settlement import settle_campaigns
 from app.services.evidence import now_utc
 
@@ -132,6 +135,10 @@ def _match_ranked_picks(
 ) -> list[SlipPick]:
     at = now_utc()
     batches = latest_batches(db, match.id, at)
+    one_x_two = latest_forecast(db, match.id, "1x2", at)
+    favorite = consistent_favorite_side(
+        db, match, one_x_two.calibrated if one_x_two else None, at
+    )
     picks = []
     for (book, market), quotes in batches.items():
         forecast = latest_forecast(db, match.id, market, at)
@@ -165,7 +172,11 @@ def _match_ranked_picks(
         retained.extend(
             sorted(
                 [p for p in picks if p.book == book],
-                key=lambda p: (p.model_p, -p.odds),
+                key=lambda p: (
+                    is_favorite_win(p.market, p.selection, favorite),
+                    p.model_p,
+                    -p.odds,
+                ),
                 reverse=True,
             )[:limit]
         )
@@ -289,7 +300,7 @@ def _matches_on_date(db: Session, time_zone: str, day: str) -> list[Match]:
             joinedload(Match.away_team),
             joinedload(Match.prediction),
         )
-        .filter(Match.provider == "football-data")
+        .filter(Match.provider.in_(LIVE_PROVIDERS))
         .filter(Match.status.in_(["scheduled", "live", "finished", "postponed"]))
         .filter(Match.kickoff_utc >= now - timedelta(days=2))
         .filter(Match.kickoff_utc <= now + timedelta(days=14))
@@ -555,7 +566,11 @@ def create_campaign(
     db.add(campaign)
     db.commit()
     db.refresh(campaign)
-    return advance_campaign(db, campaign, time_zone)
+    campaign = advance_campaign(db, campaign, time_zone)
+    from app.services.sportybet import book_campaign_slips_isolated
+
+    book_campaign_slips_isolated(campaign.id)
+    return _load_campaign(db, campaign.id)
 
 
 def stop_campaign(db: Session, campaign_id: str) -> Campaign | None:
@@ -572,7 +587,11 @@ def restore_campaign(db: Session, campaign_id: str, time_zone: str) -> Campaign:
     if not campaign or campaign.status == "archived":
         raise LookupError("campaign not found")
     if campaign.status in ("live", "open"):
-        return advance_campaign(db, _load_campaign(db, campaign.id), time_zone)
+        campaign = advance_campaign(db, _load_campaign(db, campaign.id), time_zone)
+        from app.services.sportybet import book_campaign_slips_isolated
+
+        book_campaign_slips_isolated(campaign.id)
+        return _load_campaign(db, campaign.id)
     if campaign.status != "stopped":
         raise ValueError("only stopped campaigns can be restored")
     if len(list_active_campaigns(db)) >= MAX_LIVE_CAMPAIGNS:
@@ -581,7 +600,11 @@ def restore_campaign(db: Session, campaign_id: str, time_zone: str) -> Campaign:
     if not campaign.time_zone:
         campaign.time_zone = time_zone
     db.commit()
-    return advance_campaign(db, _load_campaign(db, campaign.id), time_zone)
+    campaign = advance_campaign(db, _load_campaign(db, campaign.id), time_zone)
+    from app.services.sportybet import book_campaign_slips_isolated
+
+    book_campaign_slips_isolated(campaign.id)
+    return _load_campaign(db, campaign.id)
 
 
 def delete_campaign(db: Session, campaign_id: str) -> bool:
@@ -603,23 +626,30 @@ def fill_campaign(
     advanced = None
     for campaign in active:
         advanced = advance_campaign(db, campaign, time_zone)
+    db.commit()
     return advanced
 
 
 def list_campaigns(
     db: Session, time_zone: str = "UTC", refresh: bool = True
 ) -> list[Campaign]:
-    # Pull latest regulation-time scores, then settle published legs against them.
+    # Listing must stay a database read. Provider ingest and day-picking run on
+    # the warmup worker; doing them here makes /v1/campaigns miss the client timeout.
     from app.services.evidence import observe_existing_results
-    from app.services.ingest import refresh_live_snapshot
 
     if refresh:
+        from app.services.ingest import refresh_live_snapshot
+
         refresh_live_snapshot(db)
         observe_existing_results(db)
         settle_campaigns(db)
         db.commit()
         for campaign in list_active_campaigns(db):
             advance_campaign(db, campaign, time_zone)
+    else:
+        observe_existing_results(db)
+        settle_campaigns(db)
+        db.commit()
     return (
         db.query(Campaign)
         .options(
@@ -747,6 +777,7 @@ def serialize_campaign(db: Session, campaign: Campaign, time_zone: str) -> Campa
                 if legs and all(db.get(CampaignLegEvidence, l.id) for l in legs)
                 else None,
                 book=campaign_book(db, campaign, day_index) if legs else None,
+                sportybet=booking_out(db, campaign, day_index, legs),
                 legs=outs,
             )
         )
@@ -791,6 +822,7 @@ def current_stake(
     length = _campaign_length(campaign)
     return StakeDoubleOut(
         book=campaign_book(db, campaign, idx) if legs else PREFERRED_BOOKS[0],
+        sportybet=booking_out(db, campaign, idx, legs),
         targetOdds=target,
         combinedOdds=product_odds(legs) or 0,
         status=status,

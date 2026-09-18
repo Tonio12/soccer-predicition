@@ -43,6 +43,45 @@ export function campaignDayAt(campaign: Campaign, dayIndex: number): CampaignDay
   return campaignDays(campaign).find((day) => day.dayIndex === dayIndex) ?? null;
 }
 
+export function dayIsWon(status: string) {
+  return status === 'won' || status === 'complete';
+}
+
+export function campaignNeedsResultRefresh(campaign: Campaign) {
+  return campaignDays(campaign).some((day) => {
+    const pendingLegs =
+      (day.status === 'live' || day.status === 'open') &&
+      day.legs.some((leg) => leg.status === 'pending');
+    const pendingCode = day.legs.length > 0 && day.sportybet?.status === 'pending';
+    return pendingLegs || pendingCode;
+  });
+}
+
+export function shouldFetchSportyBetCode(
+  booking?: { status?: string; code?: string | null } | null,
+) {
+  return !(booking?.status === 'ready' && Boolean(booking.code));
+}
+
+export function wonDayKey(campaignId: string, dayIndex: number) {
+  return `${campaignId}:${dayIndex}`;
+}
+
+export function firstUnseenWonFrom(
+  campaigns: Campaign[],
+  seen: Iterable<string>,
+): { campaign: Campaign; day: CampaignDay } | null {
+  const known = seen instanceof Set ? seen : new Set(seen);
+  for (const campaign of campaigns) {
+    for (const day of campaignDays(campaign)) {
+      if (dayIsWon(day.status) && !known.has(wonDayKey(campaign.id, day.dayIndex))) {
+        return { campaign, day };
+      }
+    }
+  }
+  return null;
+}
+
 export function dayHeading(day: CampaignDay | null, focusDayIndex: number): string {
   if (!day) return 'Combination';
   if (day.status === 'won') return `Day ${day.dayIndex} won`;

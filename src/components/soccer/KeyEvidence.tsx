@@ -1,9 +1,10 @@
-import { StyleSheet, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Icon } from '@/src/components/ui/Icon';
 import { Text } from '@/src/components/ui/Text';
 import { pickTeamName } from '@/src/lib/teamNames';
-import { color, radius, space } from '@/src/theme/tokens';
+import { color, layout, radius, space } from '@/src/theme/tokens';
 import type { EvidenceLayers, Prediction, SampleProjection } from '@/src/types/football';
 
 type KeyEvidenceProps = {
@@ -67,57 +68,73 @@ export function KeyEvidence({
 
   const sample =
     projections.find((item) => (item.sampleMatches ?? 0) > 0)?.sampleMatches ?? null;
+  const [open, setOpen] = useState(false);
 
   return (
     <View style={styles.wrap}>
-      <View style={styles.modelRow}>
-        <Text variant="label">Fixture sample</Text>
-        <Icon name="info" color={color.text.muted} size={16} />
-      </View>
-      <Text variant="bodySmall" tone="secondary">
-        What each team has averaged in this fixture’s recent sample. Not a matchup forecast and not a
-        guarantee.
-      </Text>
-      {evidenceLayers?.summary ? (
-        <Text variant="caption" tone="muted">
-          Selection stack: {evidenceLayers.summary}
-        </Text>
-      ) : null}
-
-      <Text variant="h3" style={styles.sectionTitle}>
-        Key evidence
-      </Text>
-      {sample ? (
-        <Text variant="caption" tone="muted">
-          From {sample} team-sample appearances
-        </Text>
-      ) : null}
-
-      {rows.length ? (
-        <View style={styles.sections}>
-          {rows.map((row) => {
-            const max = Math.max(row.home, row.away, 1);
-            return (
-              <View key={row.id} style={styles.section}>
-                <Text variant="body">{row.label} per match</Text>
-                <View style={styles.bars}>
-                  <RateBar label={pickTeamName(homeName)} value={row.home} max={max} />
-                  <RateBar label={pickTeamName(awayName)} value={row.away} max={max} />
-                </View>
-              </View>
-            );
-          })}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel="Key evidence"
+        onPress={() => setOpen((value) => !value)}
+        style={styles.header}>
+        <View style={styles.copy}>
+          <View style={styles.titleRow}>
+            <Text variant="h3">Key evidence</Text>
+            <Icon name="info" color={color.text.muted} size={16} />
+          </View>
+          <Text variant="caption" tone="secondary">
+            What each team has averaged in this fixture’s recent sample. Not a matchup forecast and not a
+            guarantee.
+          </Text>
         </View>
-      ) : (
-        <Text variant="body" tone="secondary">
-          Sample averages are not available for this fixture yet.
-        </Text>
-      )}
+        <Icon
+          name={open ? 'chevronDown' : 'chevron'}
+          color={color.text.muted}
+          size={layout.iconControl}
+        />
+      </Pressable>
 
-      <Text variant="caption" tone="muted">
-        Team stats can differ when they use a shorter last-5 window. Market picks use layered
-        evidence (family baseline, supporting stats, then H2H) — not these averages alone.
-      </Text>
+      {open ? (
+        <View style={styles.body}>
+          {evidenceLayers?.summary ? (
+            <Text variant="caption" tone="muted">
+              Selection stack: {evidenceLayers.summary}
+            </Text>
+          ) : null}
+          {sample ? (
+            <Text variant="caption" tone="muted">
+              From {sample} team-sample appearances
+            </Text>
+          ) : null}
+
+          {rows.length ? (
+            <View style={styles.sections}>
+              {rows.map((row) => {
+                const max = Math.max(row.home, row.away, 1);
+                return (
+                  <View key={row.id} style={styles.section}>
+                    <Text variant="bodySmall">{row.label} per match</Text>
+                    <View style={styles.bars}>
+                      <RateBar label={pickTeamName(homeName)} value={row.home} max={max} />
+                      <RateBar label={pickTeamName(awayName)} value={row.away} max={max} />
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          ) : (
+            <Text variant="bodySmall" tone="secondary">
+              Sample averages are not available for this fixture yet.
+            </Text>
+          )}
+
+          <Text variant="caption" tone="muted">
+            Team stats can differ when they use a shorter last-5 window. Market picks use layered
+            evidence (family baseline, supporting stats, then H2H) — not these averages alone.
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -141,15 +158,29 @@ function RateBar({ label, value, max }: { label: string; value: number; max: num
 
 const styles = StyleSheet.create({
   wrap: {
-    gap: space[8],
+    borderTopColor: color.border.subtle,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: space[12],
+    paddingTop: space[16],
   },
-  modelRow: {
+  header: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: space[12],
+    minHeight: layout.touch,
+  },
+  copy: {
+    flex: 1,
+    gap: space[4],
+    minWidth: 0,
+  },
+  titleRow: {
     alignItems: 'center',
     flexDirection: 'row',
     gap: space[4],
   },
-  sectionTitle: {
-    marginTop: space[12],
+  body: {
+    gap: space[8],
   },
   sections: {
     gap: space[16],

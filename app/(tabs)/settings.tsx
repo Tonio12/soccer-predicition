@@ -1,3 +1,4 @@
+import { useSaved } from '@/src/store/saved';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
@@ -19,7 +20,8 @@ import { color, editorial, layout, radius, space } from '@/src/theme/tokens';
 
 export default function SettingsScreen() {
   const router = useRouter();
-  const { bundles } = useCatalog();
+  const { bundles, lastUpdated } = useCatalog();
+  const { savedIds } = useSaved();
   const { timeZone, setTimeZone, favoriteCompetitionIds, toggleFavorite, plan, setPlan } = useSettings();
   const [planOpen, setPlanOpen] = useState(false);
   const [zoneOpen, setZoneOpen] = useState(false);
@@ -62,6 +64,7 @@ export default function SettingsScreen() {
           <SettingsRow
             icon="bookmark"
             label="Saved predictions"
+            value={`${savedIds.length} saved`}
             onPress={() => router.push('/(tabs)/saved')}
           />
           <SettingsRow
@@ -93,6 +96,7 @@ export default function SettingsScreen() {
         </View>
       </View>
 
+      <View style={styles.section}><Text variant="h3">Your matchday</Text><Text variant="bodySmall" tone="secondary">{bundles.length ? `${bundles.length} fixtures in your current catalog.` : "Your fixtures will appear when the match service connects."} {lastUpdated ? `Updated ${new Date(lastUpdated).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.` : ''}</Text><Button label="Explore picks" variant="secondary" onPress={() => router.push('/(tabs)/matches')} /></View>
       <View style={styles.brand} accessibilityRole="text" accessibilityLabel="Soccer Predictions">
         <MaterialCommunityIcons name="soccer-field" size={layout.iconNav} color={color.accent.primary} />
         <Text variant="caption" tone="muted">
@@ -139,7 +143,7 @@ export default function SettingsScreen() {
 
       <Sheet visible={leaguesOpen} title="Favorite leagues" onClose={() => setLeaguesOpen(false)}>
         <Text variant="bodySmall" tone="secondary" style={styles.sheetLead}>
-          Home can focus on these competitions. Leave empty to see the full catalog.
+          Choose the competitions you follow. Leave empty to see the full catalog.
         </Text>
         <View style={styles.chips}>
           {leagues.map((competition) => (
@@ -183,7 +187,7 @@ const styles = StyleSheet.create({
   },
   section: {
     gap: space[12],
-    marginTop: space[32],
+    marginTop: space[24],
   },
   group: {
     backgroundColor: color.bg.surface,
@@ -196,7 +200,7 @@ const styles = StyleSheet.create({
   brand: {
     alignItems: 'center',
     gap: space[8],
-    marginTop: space[64],
+    marginTop: space[24],
     paddingBottom: space[16],
   },
   sheetLead: {

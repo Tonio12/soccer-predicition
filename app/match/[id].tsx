@@ -6,13 +6,13 @@ import { fetchMatch } from '@/src/api/client';
 
 import { CandidateMarkets } from '@/src/components/soccer/CandidateMarkets';
 import { KeyEvidence } from '@/src/components/soccer/KeyEvidence';
+import { MatchHeader } from '@/src/components/soccer/MatchHeader';
 import { MatchOutcomeTable } from '@/src/components/soccer/MatchOutcomeTable';
 import { SaveButton } from '@/src/components/soccer/SaveButton';
 import { StatComparison } from '@/src/components/soccer/StatComparison';
 import { TeamForm } from '@/src/components/soccer/TeamForm';
 import { TopRecommendation } from '@/src/components/soccer/TopRecommendation';
 import { Button } from '@/src/components/ui/Button';
-import { Crest } from '@/src/components/ui/Crest';
 import { EmptyState } from '@/src/components/ui/EmptyState';
 import { Icon } from '@/src/components/ui/Icon';
 import { Screen } from '@/src/components/ui/Screen';
@@ -21,14 +21,13 @@ import { Text } from '@/src/components/ui/Text';
 import { useToast } from '@/src/components/ui/Toast';
 import { formatKickoff, isStale } from '@/src/lib/datetime';
 import { areProbabilitiesValid, displayPercents, pickLine } from '@/src/lib/probabilities';
-import { pickTeamName } from '@/src/lib/teamNames';
-import { color, editorial, layout, space } from '@/src/theme/tokens';
+import { color, editorial, layout, radius, space } from '@/src/theme/tokens';
 import { useCatalog } from '@/src/store/catalog';
 import { useSaved } from '@/src/store/saved';
 import { useSettings } from '@/src/store/settings';
 
 const TABS = [
-  { id: 'prediction', label: 'Prediction' },
+  { id: 'prediction', label: 'Overview' },
   { id: 'stats', label: 'Team stats' },
   { id: 'h2h', label: 'H2H' },
 ] as const;
@@ -75,7 +74,7 @@ export default function MatchDetailScreen() {
 
   if (!bundle) {
     return (
-      <Screen title="Match Notebook" showDemoBanner={false}>
+      <Screen title="Match analysis" showDemoBanner={false}>
         <EmptyState
           title={loading ? 'Loading match' : 'Match not found'}
           body={
@@ -130,7 +129,7 @@ export default function MatchDetailScreen() {
   );
 
   return (
-    <Screen showDemoBanner maxWidth={editorial.columnMax}>
+    <Screen showDemoBanner={usingDemo} maxWidth={editorial.columnMax}>
       <View style={styles.toolbar}>
         <Pressable
           accessibilityRole="button"
@@ -139,11 +138,11 @@ export default function MatchDetailScreen() {
           style={styles.back}>
           <Icon name="chevronBack" color={color.accent.primary} size={layout.iconControl} />
           <Text variant="label" tone="accent">
-            Match details
+            Back
           </Text>
         </Pressable>
-        <Text variant="h2" style={styles.title}>
-          Match Notebook
+        <Text variant="h3" style={styles.title}>
+          Match analysis
         </Text>
         <SaveButton
           saved={saved}
@@ -153,37 +152,35 @@ export default function MatchDetailScreen() {
         />
       </View>
 
-      <View style={styles.identity}>
-        <Text variant="caption" tone="muted">
-          {match.competition.name} · {formatKickoff(match.kickoffUtc, timeZone)}
-        </Text>
-        <View style={styles.teams}>
-          <View style={styles.team}>
-            <Crest name={match.home.name} uri={match.home.crestUrl} size={layout.crestCard} />
-            <Text variant="h3">{pickTeamName(match.home.name)}</Text>
-          </View>
-          <Text variant="bodySmall" tone="muted">
-            vs
-          </Text>
-          <View style={[styles.team, styles.teamAway]}>
-            <Crest name={match.away.name} uri={match.away.crestUrl} size={layout.crestCard} />
-            <Text variant="h3" style={styles.teamAwayText}>
-              {pickTeamName(match.away.name)}
-            </Text>
-          </View>
-        </View>
+      <View style={styles.hero}>
+        <MatchHeader match={match} timeZone={timeZone} />
       </View>
 
       <SegmentedTabs
         tabs={[...TABS]}
         value={tab}
         onChange={(id) => setTab(id as TabId)}
-        appearance="filled"
-        accessibilityLabel="Match notebook sections"
+        appearance="underline"
+        accessibilityLabel="Match analysis sections"
       />
 
       {tab === 'prediction' ? (
         <View style={styles.stack}>
+          <TopRecommendation headlinePick={headlinePick} fallbackLabel={fallbackLine} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={saved ? 'Saved prediction' : 'Save prediction'}
+            onPress={() => toggleSaved(match.id, `${match.home.name} vs ${match.away.name}`)}
+            style={styles.saveCta}>
+            <Icon
+              name={saved ? 'bookmarkFilled' : 'bookmark'}
+              color={color.accent.primary}
+              size={layout.iconControl}
+            />
+            <Text variant="label" tone="accent">
+              {saved ? 'Saved prediction' : 'Save prediction'}
+            </Text>
+          </Pressable>
           <MatchOutcomeTable
             prediction={prediction}
             homeName={match.home.name}
@@ -192,7 +189,6 @@ export default function MatchDetailScreen() {
             withheldReason={withheldReason}
             bookmakerOdds={bookmakerOdds}
           />
-          <TopRecommendation headlinePick={headlinePick} fallbackLabel={fallbackLine} />
           <KeyEvidence
             prediction={prediction}
             projections={sampleProjections}
@@ -200,25 +196,20 @@ export default function MatchDetailScreen() {
             homeName={match.home.name}
             awayName={match.away.name}
           />
-          <Button
-            label={saved ? 'Saved prediction' : 'Save prediction'}
-            onPress={() => toggleSaved(match.id, `${match.home.name} vs ${match.away.name}`)}
-            icon={
-              <Icon
-                name={saved ? 'bookmarkFilled' : 'bookmark'}
-                color={color.accent.onPrimary}
-                size={layout.iconControl}
-              />
-            }
-          />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={marketsOpen ? 'Hide markets' : 'Browse markets'}
             onPress={() => setMarketsOpen((open) => !open)}
             style={styles.browse}>
-            <Text variant="label" tone="accent">
+            <Icon name="campaign" color={color.accent.primary} size={layout.iconControl} />
+            <Text variant="label" style={styles.browseLabel}>
               {marketsOpen ? 'Hide markets' : 'Browse markets'}
             </Text>
+            <Icon
+              name={marketsOpen ? 'chevronDown' : 'chevron'}
+              color={color.text.muted}
+              size={layout.iconControl}
+            />
           </Pressable>
           {marketsOpen ? <CandidateMarkets candidates={candidates ?? []} isPro={isPro} /> : null}
           {stale ? (
@@ -307,39 +298,38 @@ const styles = StyleSheet.create({
     flex: 1,
     textAlign: 'center',
   },
-  identity: {
-    gap: space[12],
+  hero: {
     marginBottom: space[16],
-  },
-  teams: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: space[12],
-  },
-  team: {
-    alignItems: 'center',
-    flex: 1,
-    flexDirection: 'row',
-    gap: space[8],
-    minWidth: 0,
-  },
-  teamAway: {
-    justifyContent: 'flex-end',
-  },
-  teamAwayText: {
-    textAlign: 'right',
   },
   stack: {
     gap: space[24],
     marginTop: space[20],
     paddingBottom: space[24],
   },
+  saveCta: {
+    alignItems: 'center',
+    backgroundColor: color.bg.surface,
+    borderColor: color.accent.primary,
+    borderRadius: radius.button,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: space[8],
+    justifyContent: 'center',
+    minHeight: layout.buttonHeight,
+  },
   h2hRow: {
     gap: space[4],
   },
   browse: {
     alignItems: 'center',
+    borderTopColor: color.border.subtle,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    gap: space[12],
     minHeight: layout.touch,
-    justifyContent: 'center',
+    paddingTop: space[16],
+  },
+  browseLabel: {
+    flex: 1,
   },
 });

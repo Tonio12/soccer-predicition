@@ -101,6 +101,15 @@ export type StakeDoubleLeg = {
   kickoffUtc?: string | null;
 };
 
+export type BookingCode = {
+  book: string;
+  country: string;
+  code?: string | null;
+  shareUrl?: string | null;
+  status: string;
+  note: string;
+};
+
 export type StakeDouble = {
   book: string;
   targetOdds: number;
@@ -109,6 +118,7 @@ export type StakeDouble = {
   dayKey?: string | null;
   campaignDayIndex?: number | null;
   campaignDays?: number | null;
+  sportybet?: BookingCode | null;
   legs: StakeDoubleLeg[];
 };
 
@@ -217,6 +227,7 @@ export type CampaignDay = {
   status: string;
   combinedOdds?: number | null;
   book?: string | null;
+  sportybet?: BookingCode | null;
   legs: CampaignLeg[];
 };
 

@@ -3,7 +3,7 @@
 Read `SOCCER_DESIGN_SYSTEM.md`, including its selected implementation section.
 
 - Work in this project, not CiphraVaults.
-- Selected source: `assets/concepts/saas-home/05-home-team-badges.png`.
+- Selected source: `assets/concepts/matchday-journal.png`.
 - Tokens live in `src/theme/tokens.ts`. Import semantic tokens; do not scatter colors and typography.
 - The user selected the light editorial theme. Home heading uses Barlow Condensed; body uses Inter.
 - Primary navigation: Home, Picks, Campaigns, Account. Saved remains under Account.

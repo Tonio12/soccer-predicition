@@ -1,7 +1,8 @@
 import { StyleSheet, View } from 'react-native';
 
+import { Icon } from '@/src/components/ui/Icon';
 import { Text } from '@/src/components/ui/Text';
-import { color, radius, space } from '@/src/theme/tokens';
+import { color, space } from '@/src/theme/tokens';
 import type { HeadlinePick } from '@/src/types/football';
 
 type TopRecommendationProps = {
@@ -18,8 +19,10 @@ export function TopRecommendation({ headlinePick, fallbackLabel }: TopRecommenda
   if (!headlinePick && !fallbackLabel) {
     return (
       <View style={styles.wrap}>
-        <Text variant="h3">Top recommendation</Text>
-        <Text variant="body" tone="secondary">
+        <Text variant="caption" tone="muted">
+          Top recommendation
+        </Text>
+        <Text variant="bodySmall" tone="secondary">
           No priced recommendation for this fixture yet.
         </Text>
       </View>
@@ -33,27 +36,33 @@ export function TopRecommendation({ headlinePick, fallbackLabel }: TopRecommenda
 
   return (
     <View style={styles.wrap}>
-      <Text variant="h3">Top recommendation</Text>
-      <View style={styles.card}>
-        <View style={styles.main}>
-          <Text variant="h3">{headlinePick ? marketTitle(headlinePick) : fallbackLabel}</Text>
-          <Text variant="caption" tone="muted">
-            Model estimate and bookmaker price
-          </Text>
-        </View>
+      <Text variant="caption" tone="muted">
+        Top recommendation
+      </Text>
+      <Text variant="h2" tone="accent">
+        {headlinePick ? marketTitle(headlinePick) : fallbackLabel}
+      </Text>
+      <View style={styles.disclaimer}>
+        <Text variant="caption" tone="muted">
+          Model estimates, not guarantees
+        </Text>
+        <Icon name="info" color={color.text.muted} size={16} />
+      </View>
+      <View style={styles.metrics}>
         <View style={styles.metric}>
           <Text variant="caption" tone="muted">
-            Model chance
+            Model probability
           </Text>
-          <Text variant="h2" tone="accent">
+          <Text variant="h3" tone="accent">
             {percent != null ? `${percent}%` : '—'}
           </Text>
         </View>
+        <View style={styles.divider} />
         <View style={styles.metric}>
           <Text variant="caption" tone="muted">
-            Odds{headlinePick?.book ? ` (${headlinePick.book})` : ''}
+            {headlinePick?.book ? `${headlinePick.book} odds` : 'Bookmaker odds'}
           </Text>
-          <Text variant="h2" tone="accent">
+          <Text variant="h3" tone="accent">
             {headlinePick?.quotedOdds != null ? headlinePick.quotedOdds.toFixed(2) : '—'}
           </Text>
         </View>
@@ -64,32 +73,24 @@ export function TopRecommendation({ headlinePick, fallbackLabel }: TopRecommenda
 
 const styles = StyleSheet.create({
   wrap: {
-    gap: space[12],
+    gap: space[8],
   },
-  card: {
-    alignItems: 'stretch',
-    backgroundColor: color.accent.subtle,
-    borderColor: color.border.subtle,
-    borderLeftColor: color.accent.primary,
-    borderLeftWidth: 4,
-    borderRadius: radius.card,
-    borderWidth: 1,
+  disclaimer: {
+    alignItems: 'center',
     flexDirection: 'row',
-    gap: space[12],
-    padding: space[16],
-  },
-  main: {
-    flex: 1.4,
     gap: space[4],
-    minWidth: 0,
+  },
+  metrics: {
+    flexDirection: 'row',
+    gap: space[16],
+    marginTop: space[8],
   },
   metric: {
-    borderLeftColor: color.border.subtle,
-    borderLeftWidth: 1,
     flex: 1,
     gap: space[4],
-    justifyContent: 'center',
-    minWidth: 72,
-    paddingLeft: space[12],
+  },
+  divider: {
+    backgroundColor: color.border.subtle,
+    width: 1,
   },
 });

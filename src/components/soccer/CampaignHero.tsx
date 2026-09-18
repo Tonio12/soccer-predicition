@@ -1,8 +1,9 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Icon } from '@/src/components/ui/Icon';
+import { SpringMark } from '@/src/components/ui/SpringMark';
 import { Text } from '@/src/components/ui/Text';
-import { campaignDays, campaignTitle } from '@/src/lib/campaign';
+import { campaignDays, campaignTitle, dayIsWon } from '@/src/lib/campaign';
 import { formatCampaignRange } from '@/src/lib/datetime';
 import { color, editorial, layout, radius, space } from '@/src/theme/tokens';
 import type { Campaign } from '@/src/types/football';
@@ -59,11 +60,11 @@ export function CampaignHero({
       <Text variant="h3" style={styles.onAccent}>
         Day {selected} of {days}
       </Text>
-      <View accessibilityLabel={`Day ${selected} of ${days}`} style={styles.stepper}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityLabel={`Day ${selected} of ${days}`} contentContainerStyle={styles.stepper}>
         {Array.from({ length: days }, (_, index) => {
           const dayIndex = index + 1;
           const day = campaignDays(campaign)[index];
-          const won = day ? ['complete', 'won', 'void'].includes(day.status) : false;
+          const won = day ? dayIsWon(day.status) || day.status === 'void' : false;
           const lost = day?.status === 'lost';
           const settled = won || lost || (!day && dayIndex < focus);
           const isSelected = dayIndex === selected;
@@ -79,7 +80,9 @@ export function CampaignHero({
                 isFocus && !isSelected && styles.dotFocus,
               ]}>
               {won ? (
-                <Icon name="check" size={layout.iconControl} color={color.accent.primary} />
+                <SpringMark active>
+                  <Icon name="check" size={layout.iconControl} color={color.accent.primary} />
+                </SpringMark>
               ) : lost ? (
                 <Icon name="close" size={layout.iconControl} color={color.status.danger} />
               ) : isSelected || isFocus ? (
@@ -107,7 +110,7 @@ export function CampaignHero({
             </View>
           );
         })}
-      </View>
+      </ScrollView>
     </View>
   );
 }

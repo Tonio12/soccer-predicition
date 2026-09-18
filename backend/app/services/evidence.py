@@ -64,13 +64,26 @@ def observe_result(db: Session, match: Match, at: datetime | None = None) -> Non
 
 
 def observe_existing_results(db: Session) -> int:
-    """Bootstrap existing history honestly: its availability starts NOW, never retroactively."""
-    ids = {x[0] for x in db.query(ResultObservation.match_id).distinct()}
+    """Write a result observation for every finished or cancelled match.
+
+    Matches already observed as scheduled or live still need a finished row once
+    the score is on the fixture, or campaign legs stay pending forever.
+    """
+    latest: dict[str, ResultObservation] = {}
+    for observation in db.query(ResultObservation).order_by(ResultObservation.id):
+        latest[observation.match_id] = observation
     count = 0
     for match in db.query(Match).filter(Match.status.in_(["finished", "cancelled"])):
-        if match.id not in ids:
-            observe_result(db, match)
-            count += 1
+        previous = latest.get(match.id)
+        values = (match.status, match.home_score, match.away_score)
+        if previous and values == (
+            previous.status,
+            previous.home_score,
+            previous.away_score,
+        ):
+            continue
+        observe_result(db, match)
+        count += 1
     db.flush()
     return count
 
