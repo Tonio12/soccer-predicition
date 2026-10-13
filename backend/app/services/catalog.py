@@ -844,6 +844,28 @@ def bundle_has_visible_pick(bundle: MatchBundleOut) -> bool:
     return False
 
 
+def _merge_twin_fixtures(db: Session, rows: list[Match]) -> list[Match]:
+    """Show one row per real fixture, keeping the copy that carries a price."""
+    from app.models import OddsSnapshot
+    from app.services.board import dedupe_matches
+
+    upcoming = [m for m in rows if m.status == "scheduled"]
+    if len(upcoming) < 2:
+        return rows
+    since = datetime.now(timezone.utc) - timedelta(hours=24)
+    priced = {
+        row[0]
+        for row in db.query(OddsSnapshot.match_id)
+        .filter(
+            OddsSnapshot.match_id.in_([m.id for m in upcoming]),
+            OddsSnapshot.captured_at >= since,
+        )
+        .distinct()
+    }
+    keep = {m.id for m in dedupe_matches(upcoming, priced)}
+    return [m for m in rows if m.status != "scheduled" or m.id in keep]
+
+
 def list_bundles(
     db: Session,
     competition: str | None = None,
@@ -879,6 +901,7 @@ def list_bundles(
     if db.query(Match.id).filter(Match.provider.in_(LIVE_PROVIDERS)).first() is not None:
         query = query.filter(Match.provider.in_(LIVE_PROVIDERS))
     rows = query.order_by(Match.kickoff_utc.asc()).all()
+    rows = _merge_twin_fixtures(db, rows)
     return [
         bundle
         for match in rows

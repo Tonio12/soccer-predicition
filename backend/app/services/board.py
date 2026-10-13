@@ -222,11 +222,15 @@ def same_fixture(a: Match, b: Match) -> bool:
 def dedupe_matches(matches: list[Match], priced_ids: set[str]) -> list[Match]:
     """One entry per real fixture: the catalog can hold a football-data and an API-Football copy."""
     kept: list[Match] = []
+    by_competition: dict[str, list[Match]] = {}
     for match in sorted(
         matches, key=lambda m: (m.id not in priced_ids, m.provider != "api-football", m.id)
     ):
-        if not any(same_fixture(other, match) for other in kept):
+        # Twins share a competition, so only those are compared (name matching is not free).
+        same = by_competition.setdefault(match.competition_id, [])
+        if not any(same_fixture(other, match) for other in same):
             kept.append(match)
+            same.append(match)
     return sorted(kept, key=lambda m: utc(m.kickoff_utc))
 
 
