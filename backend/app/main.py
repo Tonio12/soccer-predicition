@@ -37,6 +37,9 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Soccer Predictions API", version="0.1.0", lifespan=lifespan)
+from fastapi.middleware.gzip import GZipMiddleware
+
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 origins = [item.strip() for item in settings.cors_origins.split(",") if item.strip()]
 app.add_middleware(
     CORSMiddleware,

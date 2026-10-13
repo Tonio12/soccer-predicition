@@ -34,3 +34,15 @@ def isolated_layer_config(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "app.config.settings.layer_config_path", str(tmp_path / "no-layers.json")
     )
+
+
+@pytest.fixture(autouse=True)
+def fresh_read_caches(monkeypatch):
+    # Tests mutate data between calls, so the preview pool is off unless a test enables it.
+    from app.services import campaigns, catalog_cache
+
+    monkeypatch.setattr("app.config.settings.candidate_cache_seconds", 0)
+    campaigns.clear_candidate_cache()
+    catalog_cache.clear()
+    yield
+    catalog_cache.clear()

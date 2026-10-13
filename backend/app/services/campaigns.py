@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import time
 from math import isfinite, log, prod
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -182,10 +183,76 @@ def _selection_label(match: Match, market: str, selection: str) -> str:
     return f"{home} vs {away} · {_pick_name(match, market, selection)}"
 
 
+_pool_cache: dict[str, tuple[float, list[SlipPick]]] = {}
+
+
+def clear_candidate_cache() -> None:
+    _pool_cache.clear()
+
+
+def warm_candidate_cache(db: Session, hours: int = 72) -> int:
+    """Fill the preview pool for upcoming matches so the first preview is quick."""
+    if settings.candidate_cache_seconds <= 0:
+        return 0
+    now = datetime.now(timezone.utc)
+    matches = (
+        db.query(Match)
+        .options(joinedload(Match.home_team), joinedload(Match.away_team))
+        .filter(
+            Match.provider.in_(LIVE_PROVIDERS),
+            Match.status == "scheduled",
+            Match.kickoff_utc > now,
+            Match.kickoff_utc <= now + timedelta(hours=hours),
+        )
+        .all()
+    )
+    for match in matches:
+        _match_ranked_picks(db, match, rules=BuildRules(include_unvalidated=True), cached=True)
+    return len(matches)
+
+
+def _cached_ranked_picks(
+    db: Session, match: Match, limit: int | None, rules: BuildRules
+) -> list[SlipPick]:
+    """Same picks as the live path, from a short-lived per-match pool.
+
+    The pool holds every pick that passes the rule-independent gates (odds range, value,
+    70% floor); the user's market, league and validation choices are applied afterwards,
+    exactly as the live path applies them inline.
+    """
+    ttl = settings.candidate_cache_seconds
+    now = time.monotonic()
+    entry = _pool_cache.get(match.id)
+    if entry is None or now - entry[0] > ttl:
+        pool = _match_ranked_picks(db, match, rules=BuildRules(include_unvalidated=True))
+        _pool_cache[match.id] = (now, pool)
+    else:
+        pool = entry[1]
+    kept = [
+        replace(pick, match=match)
+        for pick in pool
+        if rules.allows_family(pick.family)
+        and (pick.validated or rules.include_unvalidated or not settings.campaign_require_validated)
+        and not (pick.family in THIN_FAMILIES and not rules.include_unvalidated)
+    ]
+    if limit is None:
+        return kept
+    out: list[SlipPick] = []
+    for book in sorted({p.book for p in kept}):
+        out.extend([p for p in kept if p.book == book][:limit])
+    return out
+
+
 def _match_ranked_picks(
-    db: Session, match: Match, limit: int | None = None, rules: BuildRules | None = None
+    db: Session,
+    match: Match,
+    limit: int | None = None,
+    rules: BuildRules | None = None,
+    cached: bool = False,
 ) -> list[SlipPick]:
     rules = rules or BuildRules()
+    if cached and settings.candidate_cache_seconds > 0:
+        return _cached_ranked_picks(db, match, limit, rules)
     at = now_utc()
     # A campaign leg needs a recent price; displayed odds may stay non-expiring.
     batches = latest_batches(
@@ -523,7 +590,11 @@ def first_open_day(db: Session, time_zone: str) -> str:
 
 
 def first_fillable_day(
-    db: Session, time_zone: str, target: float, rules: BuildRules | None = None
+    db: Session,
+    time_zone: str,
+    target: float,
+    rules: BuildRules | None = None,
+    cached: bool = False,
 ) -> str:
     """Anchor day 1 on the first unlocked date that can actually publish a slip."""
     start = first_open_day(db, time_zone)
@@ -531,7 +602,7 @@ def first_fillable_day(
         day = _shift_day(start, offset)
         if not _day_unlocked(db, time_zone, day):
             break
-        if _pick_legs(db, time_zone, day, target, rules):
+        if _pick_legs(db, time_zone, day, target, rules, cached):
             return day
     return start
 
@@ -547,13 +618,14 @@ def _pick_legs(
     day: str,
     target: float,
     rules: BuildRules | None = None,
+    cached: bool = False,
 ) -> list[SlipPick]:
     rules = rules or BuildRules()
     groups: list[list[SlipPick]] = []
     for match in _scheduled_on_date(db, time_zone, day):
         if not rules.allows_match(match):
             continue
-        ranked = _match_ranked_picks(db, match, rules=rules)
+        ranked = _match_ranked_picks(db, match, rules=rules, cached=cached)
         if ranked:
             groups.append(ranked)
     return _choose_slip(groups, target)
@@ -791,7 +863,7 @@ def _unreachable_message(
         if rules.competitions:
             return "None of your chosen leagues have scheduled matches on this day."
         return "No scheduled matches on this day."
-    ranked = [_match_ranked_picks(db, m, rules=rules) for m in matches]
+    ranked = [_match_ranked_picks(db, m, rules=rules, cached=True) for m in matches]
     ranked = [r for r in ranked if r]
     if not ranked:
         at = now_utc()
@@ -808,10 +880,8 @@ def _unreachable_message(
                 f"than {hours} hours. Prices refresh when the app updates; try again later."
             )
         if not rules.include_unvalidated:
-            from dataclasses import replace
-
             early = sum(
-                len(_match_ranked_picks(db, m, rules=replace(rules, include_unvalidated=True)))
+                len(_match_ranked_picks(db, m, rules=replace(rules, include_unvalidated=True), cached=True))
                 for m in priced
             )
             if early:
@@ -870,14 +940,14 @@ def preview_campaign(
     rules = rules or BuildRules()
     target = round(max(MIN_TARGET, min(target_odds, MAX_TARGET)), 2)
     length = max(1, min(int(days), MAX_DAYS))
-    start = first_fillable_day(db, time_zone, target, rules)
+    start = first_fillable_day(db, time_zone, target, rules, cached=True)
     out_days = []
     message = None
     for offset in range(min(length, 7)):
         day = _shift_day(start, offset)
         if not _day_unlocked(db, time_zone, day):
             break
-        picked = _pick_legs(db, time_zone, day, target, rules)
+        picked = _pick_legs(db, time_zone, day, target, rules, cached=True)
         if picked:
             out_days.append(
                 {

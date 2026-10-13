@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.db import SessionLocal, get_db
 from app.models import Match
 from app.schemas import CatalogOut, MatchBundleOut
-from app.services import warmup
+from app.config import settings
+from app.services import catalog_cache, warmup
 from app.services.campaigns import (
     current_stake,
     get_active_campaign,
@@ -18,38 +19,30 @@ from app.services.weekend_board import weekend_board
 router = APIRouter(prefix="/v1", tags=["matches"])
 
 
-@router.get("/matches", response_model=CatalogOut)
+@router.get("/matches")
 def get_matches(
+    request: Request,
     competition: str | None = Query(default=None),
     status: str | None = Query(default=None),
     timeZone: str = Query(default="UTC"),
     db: Session = Depends(get_db),
 ):
-    # Provider collection runs on the background worker so this answers from
-    # stored fixtures and prices instead of waiting on the upstream feeds.
+    # Provider collection runs on the background worker; this answers from a stored
+    # snapshot that the price refresher keeps current, so it returns in milliseconds.
     warmup.refresh_async(SessionLocal)
     from app.services.sportybet import book_async
 
     book_async()
-    list_campaigns(db, time_zone=timeZone, refresh=False)
-    campaign = get_active_campaign(db)
-    bundles = list_bundles(db, competition=competition, status=status)
-    using_demo = (
-        any(item.prediction and item.prediction.isDemo for item in bundles)
-        or not bundles
-    )
-    source = "bootstrap" if using_demo else "api"
-    if any(item.match.id.startswith("fd-") for item in bundles):
-        source = "football-data"
-        using_demo = False
-    return CatalogOut(
-        source=source,
-        usingDemo=using_demo,
-        bundles=bundles,
-        stakeDouble=current_stake(db, campaign, timeZone),
-        campaign=serialize_campaign(db, campaign, timeZone) if campaign else None,
-        weekendBoard=weekend_board(db, timeZone),
-    )
+    key = (competition, status, timeZone)
+    snapshot = catalog_cache.get(key)
+    if snapshot is None:
+        snapshot = catalog_cache.build_now(db, key)
+    elif snapshot.age_seconds() > settings.catalog_cache_seconds:
+        catalog_cache.rebuild_async(SessionLocal, key)
+    headers = {"ETag": snapshot.etag, "X-Generated-At": snapshot.generated_at.isoformat()}
+    if request.headers.get("if-none-match") == snapshot.etag:
+        return Response(status_code=304, headers=headers)
+    return Response(content=snapshot.body, media_type="application/json", headers=headers)
 
 
 @router.get("/matches/{match_id}", response_model=MatchBundleOut)

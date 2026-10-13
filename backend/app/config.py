@@ -140,6 +140,10 @@ class Settings(BaseSettings):
     # joint-probability discount per extra leg for shared model error.
     campaign_require_validated: bool = True
     campaign_odds_max_age_minutes: int = 360
+    # Serve the precomputed match list for this long before refreshing it in the background.
+    catalog_cache_seconds: int = 60
+    # Preview candidate picks are reused for this long; 0 disables the cache.
+    candidate_cache_seconds: int = 120
     # Scheduled bookmaker price refresh (services/odds_refresher.py).
     odds_refresh_enabled: bool = True
     odds_refresh_minutes: int = 15

@@ -218,11 +218,24 @@ def odds_health(db: Session, now: datetime | None = None) -> dict:
     }
 
 
+def _refresh_read_models(session_factory, db: Session) -> None:
+    """Keep the precomputed match list and preview candidates current after prices change."""
+    from app.services import campaigns, catalog_cache
+
+    try:
+        campaigns.clear_candidate_cache()
+        campaigns.warm_candidate_cache(db)
+        catalog_cache.rebuild_known(session_factory)
+    except Exception:  # noqa: BLE001 - a stale snapshot is better than a dead loop
+        logger.exception("could not refresh read models")
+
+
 def safe_cycle(session_factory) -> str | None:
     """One cycle that can never raise: returns an error message or None."""
     db = session_factory()
     try:
         run = run_cycle(db)
+        _refresh_read_models(session_factory, db)
         health = odds_health(db)
         if health["status"] == "stale":
             logger.warning(
