@@ -58,8 +58,9 @@ def test_unanimous_meetings_never_produce_certainty():
         {"over": 0.5646, "under": 0.4354}, meetings, "goals_ou_3.5"
     )
     assert evidence["rates"] == {"over": 0.0, "under": 1.0}
-    assert 0 < blended["over"] < blended["under"] < 1
-    assert blended["over"] > 0.1
+    # Influence is capped, so five straight unders nudge the model without flipping it.
+    assert 0.1 < blended["over"] < 0.5646
+    assert blended["under"] < 1
 
 
 def test_two_recent_meetings_move_the_probability():
@@ -113,7 +114,9 @@ def test_1x2_uses_h2h_when_one_side_dominates():
         {"home": 0.2, "draw": 0.2, "away": 0.6}, meetings, "1x2", CONTEXT
     )
     assert evidence["conflict"]["selection"] == "away"
-    assert blended["home"] > blended["away"]
+    # The capped blend moves toward the history but cannot override a 60% model view.
+    assert blended["home"] > 0.2
+    assert blended["away"] < 0.6
 
 
 def test_support_layer_noops_without_shot_coverage(db):
