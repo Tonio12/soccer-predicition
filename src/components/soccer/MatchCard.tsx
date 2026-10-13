@@ -1,4 +1,5 @@
 import { useRouter } from 'expo-router';
+import { memo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { GlassCard } from '@/src/components/glass/GlassCard';
@@ -26,7 +27,7 @@ type MatchCardProps = {
   onToggleSave: () => void;
 };
 
-export function MatchCard({ bundle, timeZone, saved, onToggleSave }: MatchCardProps) {
+function MatchCardView({ bundle, timeZone, saved, onToggleSave }: MatchCardProps) {
   const router = useRouter();
   const { match, prediction, probabilitiesInvalid, withheldReason, bookmakerOdds, headlinePick } =
     bundle;
@@ -131,6 +132,12 @@ export function MatchCard({ bundle, timeZone, saved, onToggleSave }: MatchCardPr
     </GlassCard>
   );
 }
+
+/** Re-render only when the match data, zone or saved flag changes, not on every parent render. */
+export const MatchCard = memo(
+  MatchCardView,
+  (a, b) => a.bundle === b.bundle && a.timeZone === b.timeZone && a.saved === b.saved,
+);
 
 function statusCopy(match: MatchBundle['match'], timeZone: string): string {
   if (match.status === 'live') {

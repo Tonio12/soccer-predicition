@@ -108,3 +108,22 @@ def test_health_flags_stale_prices_only_when_matches_are_near(db):
     health = orf.odds_health(db)
     assert health["status"] == "stale" and health["newestPriceAgeMinutes"] >= 239
     assert health["budgetLeft"] > 0
+
+
+def test_only_stale_forecasts_are_regenerated_oldest_first_and_bounded(db, monkeypatch):
+    from app.models import Forecast
+
+    calls = []
+    monkeypatch.setattr(
+        "app.services.poisson.refresh_predictions",
+        lambda d, demo, match_ids=None: calls.append(list(match_ids)) or len(match_ids),
+    )
+    monkeypatch.setattr("app.config.settings.forecast_regen_per_cycle", 2)
+    for mid, age in (("fresh", 10), ("old", 500), ("older", 900), ("oldest", 1500)):
+        match = fixture(db, mid, offset=5)
+        db.add(Forecast(match_id=mid, market="1x2", generated_at=now_utc() - timedelta(minutes=age),
+                        data_cutoff=now_utc(), model_version="t", raw={}, calibrated={}, lower={},
+                        is_demo=False, evidence={}))
+    db.commit()
+    assert orf.regenerate_stale_forecasts(db) == 2
+    assert calls == [["oldest", "older"]]

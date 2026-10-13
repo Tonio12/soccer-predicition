@@ -53,7 +53,7 @@ function toggle<T>(list: T[], value: T): T[] {
 
 type PreviewState =
   | { kind: 'idle' }
-  | { kind: 'loading' }
+  | { kind: 'loading'; previous?: CampaignPreview }
   | { kind: 'failed' }
   | { kind: 'ready'; preview: CampaignPreview };
 
@@ -137,7 +137,12 @@ export function CampaignComposer({ visible, onClose, timeZone, onCreated }: Camp
       return undefined;
     }
     const controller = new AbortController();
-    setState({ kind: 'loading' });
+    // Keep showing the last preview while the new one loads.
+    setState((current) => ({
+      kind: 'loading',
+      previous:
+        current.kind === 'ready' ? current.preview : current.kind === 'loading' ? current.previous : undefined,
+    }));
     const timer = setTimeout(() => {
       previewCampaign(request, controller.signal)
         .then((result) => {
@@ -360,38 +365,40 @@ function PreviewPanel({
   target: number | null;
   onRetry: () => void;
 }) {
+  const shown =
+    state.kind === 'ready' ? state.preview : state.kind === 'loading' ? state.previous : undefined;
   return (
     <GlassCard style={styles.preview}>
       <Text variant="h3">Preview combination</Text>
-      {state.kind === 'ready' && state.preview.pricesNewestAgeMinutes != null ? (
-        <Text variant="caption" tone={state.preview.pricesStale ? 'warning' : 'muted'}>
-          {state.preview.pricesStale
-            ? `Bookmaker prices are out of date (last updated ${formatAge(state.preview.pricesNewestAgeMinutes)} ago). They refresh automatically; try again soon.`
-            : `Prices updated ${formatAge(state.preview.pricesNewestAgeMinutes)} ago`}
+      {shown && shown.pricesNewestAgeMinutes != null ? (
+        <Text variant="caption" tone={shown.pricesStale ? 'warning' : 'muted'}>
+          {shown.pricesStale
+            ? `Bookmaker prices are out of date (last updated ${formatAge(shown.pricesNewestAgeMinutes)} ago). They refresh automatically; try again soon.`
+            : `Prices updated ${formatAge(shown.pricesNewestAgeMinutes)} ago`}
         </Text>
       ) : null}
       {blocked || state.kind === 'idle' ? (
         <Text tone="secondary">Fix the issue shown under the Start button to see what this would build.</Text>
-      ) : state.kind === 'loading' ? (
+      ) : state.kind === 'loading' && !state.previous ? (
         <Text tone="secondary" accessibilityLiveRegion="polite">
-          Checking today's prices. This can take up to 10 seconds.
+          Checking today's prices…
         </Text>
       ) : state.kind === 'failed' ? (
         <View style={styles.gap}>
           <Text tone="warning">The preview didn't load. You can still start the campaign.</Text>
           <Button label="Try preview again" variant="secondary" onPress={onRetry} />
         </View>
-      ) : !state.preview.feasible ? (
+      ) : !shown ? null : !shown.feasible ? (
         <View style={styles.gap}>
           <StatusChip label={`Can't reach ${target?.toFixed(2)} from these choices`} tone="warn" />
-          <Text tone="secondary">{state.preview.message}</Text>
+          <Text tone="secondary">{shown.message}</Text>
           <Text variant="caption" tone="muted">
             Nothing outside your choices is added to reach the target.
           </Text>
         </View>
       ) : (
         <View style={styles.gap}>
-          {state.preview.slips.map((slip) => (
+          {shown.slips.map((slip) => (
             <View key={slip.day} style={styles.gap}>
               <View style={styles.slipHead}>
                 <Text variant="label">{slip.day}</Text>
@@ -422,18 +429,23 @@ function PreviewPanel({
               <Text variant="caption" tone="muted">
                 Product of {slip.legs.length} legs from different matches. Chance all legs win is
                 about {Math.round(slip.jointProbability * 100)}% (a model estimate, reduced for
-                shared error; the reduction is a {state.preview.correlationDiscountBasis}).
+                shared error; the reduction is a {shown.correlationDiscountBasis}).
               </Text>
             </View>
           ))}
-          {state.preview.unvalidatedIncluded ? (
+          {shown.unvalidatedIncluded ? (
             <StatusChip label={`Includes early estimates: ${COPY.earlyHint}`} tone="warn" />
           ) : null}
           <Text variant="caption" tone="muted">
-            {state.preview.note}
+            {shown.note}
           </Text>
         </View>
       )}
+      {state.kind === 'loading' && state.previous ? (
+        <Text variant="caption" tone="muted" accessibilityLiveRegion="polite">
+          Updating…
+        </Text>
+      ) : null}
     </GlassCard>
   );
 }

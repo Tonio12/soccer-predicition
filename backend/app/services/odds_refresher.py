@@ -218,11 +218,52 @@ def odds_health(db: Session, now: datetime | None = None) -> dict:
     }
 
 
+def regenerate_stale_forecasts(db: Session, now: datetime | None = None) -> int:
+    """Recompute forecasts older than `forecast_regen_minutes` for fixtures in the horizon.
+
+    Bounded per cycle: forecasts cost about a third of a second each, so a cycle never
+    recomputes more than `forecast_regen_per_cycle`, oldest first. Never runs in a request.
+    """
+    from app.models import Forecast
+    from app.services.poisson import refresh_predictions
+
+    now = now or now_utc()
+    rows = (
+        db.query(Match.id)
+        .filter(
+            Match.status == "scheduled",
+            Match.kickoff_utc > now,
+            Match.kickoff_utc <= now + timedelta(hours=settings.odds_horizon_hours),
+        )
+        .all()
+    )
+    ids = [row[0] for row in rows]
+    if not ids:
+        return 0
+    newest = dict(
+        db.query(Forecast.match_id, func.max(Forecast.generated_at))
+        .filter(Forecast.match_id.in_(ids))
+        .group_by(Forecast.match_id)
+        .all()
+    )
+    cutoff = now - timedelta(minutes=settings.forecast_regen_minutes)
+    stale = sorted(
+        (mid for mid in ids if newest.get(mid) is None or utc(newest[mid]) < cutoff),
+        key=lambda mid: utc(newest[mid]) if newest.get(mid) else datetime.min.replace(tzinfo=timezone.utc),
+    )[: settings.forecast_regen_per_cycle]
+    if not stale:
+        return 0
+    refresh_predictions(db, False, match_ids=stale)
+    db.commit()
+    return len(stale)
+
+
 def _refresh_read_models(session_factory, db: Session) -> None:
     """Keep the precomputed match list and preview candidates current after prices change."""
     from app.services import campaigns, catalog_cache
 
     try:
+        regenerate_stale_forecasts(db)
         campaigns.clear_candidate_cache()
         campaigns.warm_candidate_cache(db)
         if catalog_cache.get((None, None, "UTC")) is None:

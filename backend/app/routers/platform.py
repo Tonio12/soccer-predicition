@@ -66,11 +66,8 @@ def post_campaign_preview(body: CampaignCreateIn, db: Session = Depends(get_db))
 
 @router.post("/campaigns", response_model=CampaignOut)
 def post_campaign(body: CampaignCreateIn, db: Session = Depends(get_db)):
-    from app.services.ingest import refresh_live_snapshot
-    from app.services.poisson import refresh_upcoming_predictions
-
-    refresh_live_snapshot(db)
-    refresh_upcoming_predictions(db, force=True)
+    # Prices and forecasts are kept current by the scheduled refresher; creating a campaign
+    # reads them and makes no provider calls.
     try:
         campaign = create_campaign(
             db, body.targetOdds, body.days, body.timeZone, rules_from_body(body)

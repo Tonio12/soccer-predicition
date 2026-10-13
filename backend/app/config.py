@@ -23,7 +23,11 @@ class Settings(BaseSettings):
     )
     model_version: str = "soccer-model-1.0"
     odds_max_age_minutes: int = 0  # Zero keeps the latest stored prices without expiry.
-    prediction_max_age_minutes: int = 30
+    # A forecast older than this cannot back a campaign leg. The refresher regenerates
+    # forecasts older than `forecast_regen_minutes` for upcoming fixtures, so the gap stays small.
+    prediction_max_age_minutes: int = 180
+    forecast_regen_minutes: int = 120
+    forecast_regen_per_cycle: int = 40
     prediction_half_life_days: float = 180.0
     prediction_history_days: int = 1095
     prediction_min_team_matches: int = 8

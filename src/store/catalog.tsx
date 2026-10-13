@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 
 import { fetchCatalog, isAbortError } from '@/src/api/client';
 import { useToast } from '@/src/components/ui/Toast';
+import { persistCatalog, readStoredCatalog } from '@/src/lib/catalogStore';
 import { hasVisiblePick } from '@/src/lib/probabilities';
 import type { Campaign, MatchBundle, StakeDouble, WeekendBoard } from '@/src/types/football';
 import { useSettings } from '@/src/store/settings';
@@ -42,6 +43,7 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
   const [usingDemo, setUsingDemo] = useState(false);
   const [source, setSource] = useState('live');
   const offlineNotice = useRef(false);
+  const hasData = useRef(false);
   const loadRef = useRef<() => void>(() => undefined);
   // The first load happens while the API may still be starting, so it reports
   // failure inline rather than interrupting with a toast.
@@ -59,26 +61,25 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refresh = useCallback(async () => {
-    applyPayload(await fetchCatalog(undefined, timeZone));
+    const payload = await fetchCatalog(undefined, timeZone);
+    applyPayload(payload);
+    hasData.current = true;
+    persistCatalog(timeZone, payload);
   }, [applyPayload, timeZone]);
 
   const load = useCallback(() => {
     const controller = new AbortController();
     const announceFailure = firstLoadDone.current;
-    setLoading(true);
+    // Keep what is on screen (stored or earlier data) and refresh behind it.
+    setLoading(!hasData.current);
     setError(null);
 
     fetchCatalog(controller.signal, timeZone)
       .then((payload) => {
         if (controller.signal.aborted) return;
-        setBundles(payload.bundles.filter(hasVisiblePick));
-        setStakeDouble(payload.stakeDouble ?? null);
-        setCampaign(payload.campaign ?? null);
-        setWeekendBoard(payload.weekendBoard ?? null);
-        setUsingDemo(payload.usingDemo);
-        setSource(payload.source);
-        setLastUpdated(new Date().toISOString());
-        setError(null);
+        applyPayload(payload);
+        hasData.current = true;
+        persistCatalog(timeZone, payload);
         setLoading(false);
         firstLoadDone.current = true;
       })
@@ -96,11 +97,27 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
       });
 
     return controller;
-  }, [showToast, timeZone]);
+  }, [applyPayload, showToast, timeZone]);
 
   loadRef.current = () => {
     load();
   };
+
+  // Stale-while-revalidate: show the last stored catalog at once, then load fresh data.
+  useEffect(() => {
+    if (!ready) return undefined;
+    let cancelled = false;
+    readStoredCatalog(timeZone).then((stored) => {
+      if (cancelled || !stored || hasData.current) return;
+      applyPayload(stored.payload);
+      setLastUpdated(stored.savedAt);
+      hasData.current = true;
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [applyPayload, ready, timeZone]);
 
   useEffect(() => {
     if (!ready) return undefined;

@@ -13,6 +13,7 @@ import { Icon } from '@/src/components/ui/Icon';
 import { Screen } from '@/src/components/ui/Screen';
 import { Text } from '@/src/components/ui/Text';
 import { isLiveCampaign } from '@/src/lib/campaign';
+import { formatAgo } from '@/src/lib/catalogStore';
 import { useUnseenCampaignWin } from '@/src/lib/campaignCelebrate';
 import { useCatalog } from '@/src/store/catalog';
 import { useSaved } from '@/src/store/saved';
@@ -22,7 +23,7 @@ import { color, editorial, gradient, layout, radius, space } from '@/src/theme/t
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { campaign, usingDemo, loading, bundles, refresh } = useCatalog();
+  const { campaign, usingDemo, loading, bundles, refresh, lastUpdated } = useCatalog();
   const { timeZone, favoriteCompetitionIds } = useSettings();
   const { isSaved, toggleSaved } = useSaved();
   const [league, setLeague] = useState<string | null>(null);
@@ -69,6 +70,11 @@ export default function HomeScreen() {
             <Text accessibilityRole="header" style={styles.brand}>
               Matchday
             </Text>
+            {lastUpdated ? (
+              <Text variant="caption" tone="muted">
+                Updated {formatAgo(lastUpdated)}
+              </Text>
+            ) : null}
           </View>
           <Pressable
             accessibilityRole="link"
