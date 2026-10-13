@@ -148,6 +148,15 @@ class Settings(BaseSettings):
     catalog_cache_seconds: int = 60
     # Preview candidate picks are reused for this long; 0 disables the cache.
     candidate_cache_seconds: int = 120
+    # Managed statistics backfill (services/stats_scheduler.py). Odds keep a reserve of the
+    # shared daily budget so price refreshes are never starved.
+    statistics_scheduler_enabled: bool = True
+    odds_reserve_calls: int = 700
+    statistics_batch_requests: int = 100
+    statistics_pause_seconds: float = 20.0
+    statistics_idle_minutes: int = 15
+    retrain_min_new_matches: int = 300
+    retrain_min_hours: int = 24
     # Scheduled bookmaker price refresh (services/odds_refresher.py).
     odds_refresh_enabled: bool = True
     odds_refresh_minutes: int = 15

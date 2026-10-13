@@ -15,6 +15,7 @@ from app.services.seed import seed_if_empty
 
 import app.models  # noqa: F401  ensure metadata is loaded
 from app.services.odds_refresher import odds_health
+from app.services.stats_scheduler import stats_health
 
 
 @asynccontextmanager
@@ -33,6 +34,9 @@ async def lifespan(_: FastAPI):
     from app.services import odds_refresher
 
     odds_refresher.start(SessionLocal)
+    from app.services import stats_scheduler
+
+    stats_scheduler.start(SessionLocal)
     yield
 
 
@@ -67,6 +71,7 @@ def health():
             modelVersion=settings.model_version,
             warmup=warmup.phase(),
             odds=odds_health(db),
+            stats=stats_health(db),
         )
     except Exception:
         return HealthOut(
