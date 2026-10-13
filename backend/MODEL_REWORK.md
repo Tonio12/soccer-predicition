@@ -142,3 +142,11 @@ Changes: read-path indexes; the match list is a stored snapshot rebuilt after ev
 App: the last catalog is stored and painted at once, then refreshed behind it; "Updated X ago" on Home; the builder keeps the previous preview while a new one loads; match cards no longer re-render on unrelated changes.
 
 Not done: `/v1/campaigns` (about 0.5 to 3 s) and match detail (0.2 to 0.9 s) are still computed per request; optimistic campaign creation and list windowing were not built.
+
+## Selection redesign: ranking instead of gates
+
+- Why "no selections" was real: the strict flow needed a tested market, at least 8 past matches for the teams in it, a 70% model chance and value at the lower bound all at once. Of 4,256 priced selections for the next three days only 12 passed (all early estimates), so the default result was empty.
+- Coverage: 35 real fixtures in the next 36 hours after merging 19 listings that appeared twice (a football-data copy and an API-Football copy, spelled differently, for example Wolves / Wolverhampton Wanderers). 34 of the 35 have a fresh price (UEFA Champions League 18 picks, Championship 12, Copa Sudamericana 2, Brasileirão Série B 1, Copa Libertadores 1). Beyond 72 hours nothing is priced by design.
+- New flow (`services/board.py`): every priced match gets its best available pick, scored and labelled (tested or early estimate, good value or not, little past data). Odds window 1.20 to 6.00. The score is a documented judgement (model chance, minus 0.05 each when untested or data-poor, plus 0.03 for value at the lower bound, minus a penalty for very short prices). Corners and shots stay out unless the user switches them on. Nothing claims an edge; the backtest found none against bookmakers.
+- Ready-made slips (Safer about 1.5, Balanced about 2.0, Bigger about 3.0) are the closest achievable combination of distinct matches from one bookmaker; the preview always returns the closest combination or the exact reason the target is out of reach. Campaigns publish from the same engine (evidence policy `ranked-closest-v1`, within 10% of the target).
+- Speed: the board is built by the price refresher and served from a snapshot (about 6 ms warm).

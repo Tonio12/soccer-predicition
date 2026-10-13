@@ -13,7 +13,7 @@ export function StatusChip({ label, tone }: StatusChipProps) {
   return (
     <View style={[styles.chip, tone === 'good' && styles.good, tone === 'warn' && styles.warn]}>
       <Text
-        numberOfLines={1}
+        numberOfLines={3}
         style={[
           styles.text,
           tone === 'good' && { color: color.accent.primary },
@@ -28,6 +28,8 @@ export function StatusChip({ label, tone }: StatusChipProps) {
 const styles = StyleSheet.create({
   chip: {
     alignSelf: 'flex-start',
+    flexShrink: 1,
+    maxWidth: '100%',
     backgroundColor: glass.fill,
     borderRadius: radius.pill,
     paddingHorizontal: space[8],

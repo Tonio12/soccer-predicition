@@ -288,7 +288,7 @@ export function CampaignComposer({
 
         <Text variant="label">Markets to build from</Text>
         <Text variant="caption" tone="muted">
-          Leave all off to use every market that has been tested on past results.
+          Leave all off to use goals, 1X2 and BTTS. Corners and shots need the switch below.
         </Text>
         <View style={styles.chips}>
           {MARKET_FAMILIES.map((family) => (
