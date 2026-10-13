@@ -8,6 +8,7 @@ import { CandidateMarkets } from '@/src/components/soccer/CandidateMarkets';
 import { KeyEvidence } from '@/src/components/soccer/KeyEvidence';
 import { MatchHeader } from '@/src/components/soccer/MatchHeader';
 import { MatchOutcomeTable } from '@/src/components/soccer/MatchOutcomeTable';
+import { SameGameBuilder } from '@/src/components/soccer/SameGameBuilder';
 import { SaveButton } from '@/src/components/soccer/SaveButton';
 import { StatComparison } from '@/src/components/soccer/StatComparison';
 import { TeamForm } from '@/src/components/soccer/TeamForm';
@@ -105,6 +106,7 @@ export default function MatchDetailScreen() {
     evidenceLayers,
     candidates,
     headlinePick,
+    sameGameBuilder,
   } = bundle;
   const saved = isSaved(match.id);
   const stale = isStale(match.updatedAt);
@@ -167,6 +169,7 @@ export default function MatchDetailScreen() {
       {tab === 'prediction' ? (
         <View style={styles.stack}>
           <TopRecommendation headlinePick={headlinePick} fallbackLabel={fallbackLine} />
+          {isPro && sameGameBuilder ? <SameGameBuilder builder={sameGameBuilder} /> : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={saved ? 'Saved prediction' : 'Save prediction'}

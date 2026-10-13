@@ -93,6 +93,8 @@ def classify_market(item: dict) -> tuple[str, float | None]:
         "gg/ng",
     }:
         return "btts", None
+    if "most corner" in name or "corner match" in name or "team with most corner" in name:
+        return "corners_most", None
     if "corner" in name:
         return "corners", line
     if market_id in {"18", "225"} or "over/under" in name or "over under" in name:
@@ -108,7 +110,7 @@ def outcome_selection(kind: str, outcome: dict) -> str | None:
         or ""
     ).strip().lower()
     oid = str(outcome.get("id") or outcome.get("outcomeId") or "")
-    if kind == "1x2":
+    if kind in {"1x2", "corners_most"}:
         if oid == "1" or desc in {"home", "1", "home team", "1 home"}:
             return "home"
         if oid == "2" or desc in {"draw", "x", "tie"}:
@@ -138,15 +140,22 @@ def find_outcome(markets: list[dict], market: str, selection: str) -> dict | Non
     spec = parse_market(market)
     if not spec:
         return None
-    wanted = spec.family if spec.family in {"1x2", "btts"} else spec.family
-    if wanted not in {"1x2", "btts", "goals", "corners"}:
-        return None
+    if spec.scope == "most":
+        if spec.family != "corners":
+            return None
+        wanted = "corners_most"
+    else:
+        wanted = spec.family if spec.family in {"1x2", "btts"} else spec.family
+        if wanted not in {"1x2", "btts", "goals", "corners"}:
+            return None
     matches = []
     for item in markets:
         kind, line = classify_market(item)
         if kind != wanted:
             continue
         if spec.line is not None and (line is None or abs(line - spec.line) > 0.01):
+            continue
+        if spec.line is None and wanted in {"goals", "corners"} and line is not None:
             continue
         for outcome in _outcomes(item):
             if outcome_selection(kind, outcome) != selection:

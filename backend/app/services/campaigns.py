@@ -28,7 +28,7 @@ from app.services.sportybet import booking_out
 from app.services.poisson import latest_forecast
 from app.services.quotes import latest_batches, screen_selection
 from app.services.market_specs import market_label
-from app.services.favorite_win import consistent_favorite_side, is_favorite_win
+from app.services.selection_preference import preference_tier
 from app.services.settlement import settle_campaigns
 from app.services.evidence import now_utc
 
@@ -43,7 +43,9 @@ PREFERRED_BOOKS = ("Bet365", "1xBet")
 MIN_ODDS = 1.05
 MAX_ODDS = 4.0
 MIN_P = 0.70
-ODDS_BUCKET_WIDTH = 0.005
+MAX_LEGS = 5
+ODDS_BUCKET_WIDTH = 0.02
+BEAM_PER_BUCKET = 3
 
 
 @dataclass(frozen=True)
@@ -135,10 +137,6 @@ def _match_ranked_picks(
 ) -> list[SlipPick]:
     at = now_utc()
     batches = latest_batches(db, match.id, at)
-    one_x_two = latest_forecast(db, match.id, "1x2", at)
-    favorite = consistent_favorite_side(
-        db, match, one_x_two.calibrated if one_x_two else None, at
-    )
     picks = []
     for (book, market), quotes in batches.items():
         forecast = latest_forecast(db, match.id, market, at)
@@ -172,11 +170,7 @@ def _match_ranked_picks(
         retained.extend(
             sorted(
                 [p for p in picks if p.book == book],
-                key=lambda p: (
-                    is_favorite_win(p.market, p.selection, favorite),
-                    p.model_p,
-                    -p.odds,
-                ),
+                key=_likelihood_key,
                 reverse=True,
             )[:limit]
         )
@@ -204,9 +198,13 @@ def _lower_joint(picks):
     return value
 
 
-def _combo_score(picks, target, demotions=0):
-    # Joint success, not mean confidence. Target proximity is a final tie-breaker.
-    return _lower_joint(picks)
+def _likelihood_key(pick: SlipPick) -> tuple:
+    """Most likely first. Market preference and a shorter price only break ties."""
+    return (
+        float(pick.model_p),
+        preference_tier(pick.market, pick.selection),
+        -float(pick.odds),
+    )
 
 
 def _eligible_pick(pick):
@@ -218,9 +216,21 @@ def _eligible_pick(pick):
     )
 
 
+def leg_limit(target: float) -> int:
+    """Shorter targets use fewer matches. 1.50 stops at four, 2.00 at three, 3.00 at four."""
+    odds = round(float(target), 2)
+    if abs(odds - 1.5) < 0.001:
+        return 4
+    if abs(odds - 2) < 0.001:
+        return 3
+    if abs(odds - 3) < 0.001:
+        return 4
+    return MAX_LEGS
+
+
 def _valid_combo(combo, target):
     return (
-        len(combo) >= 2
+        2 <= len(combo) <= leg_limit(target)
         and len({p.match.id for p in combo}) == len(combo)
         and len({p.book for p in combo}) == 1
         and target - 1e-9 <= _product(combo) <= target * 1.10 + 1e-9
@@ -228,54 +238,123 @@ def _valid_combo(combo, target):
     )
 
 
+def _partial_rank(state) -> tuple:
+    combo, _price, min_p, sum_p = state
+    mean = sum_p / len(combo) if combo else 0.0
+    return (min_p, mean)
+
+
+def _prune_partials(states: list[tuple]) -> list[tuple]:
+    """Keep the likeliest partial slips at each length and price."""
+    buckets: dict[tuple[int, int], list[tuple]] = {}
+    for state in states:
+        combo, price, _min_p, _sum_p = state
+        if not combo:
+            key = (0, 0)
+        else:
+            key = (len(combo), int(log(price) / ODDS_BUCKET_WIDTH))
+        buckets.setdefault(key, []).append(state)
+    kept: list[tuple] = []
+    for bucket in buckets.values():
+        bucket.sort(key=_partial_rank, reverse=True)
+        kept.extend(bucket[:BEAM_PER_BUCKET])
+    return kept
+
+
+def _stack_most_likely(
+    match_options: list[list[SlipPick]], target: float, book: str
+) -> list[SlipPick] | None:
+    """Stack the most likely lines until the target, inside the target's match cap.
+
+    A 1.50 slip stops at four matches, a 2.00 slip at three, and a 3.00 slip at
+    four. Other targets stop at five. A longer line is used when the short
+    prices cannot reach the band inside that cap.
+    """
+    cap = target * 1.10
+    limit = leg_limit(target)
+    ordered = sorted(
+        match_options,
+        key=lambda options: _likelihood_key(options[0]),
+        reverse=True,
+    )
+    # combo, price, min probability, sum of probabilities
+    partials: list[tuple] = [((), 1.0, 1.0, 0.0)]
+    chosen: tuple[SlipPick, ...] | None = None
+    best_rank: tuple | None = None
+
+    def consider(combo: tuple[SlipPick, ...]) -> None:
+        nonlocal chosen, best_rank
+        if not _valid_combo(combo, target):
+            return
+        rank = _stack_rank(list(combo), target, book)
+        if best_rank is None or rank > best_rank:
+            chosen, best_rank = combo, rank
+
+    for options in ordered:
+        extended = list(partials)
+        for combo, price, min_p, sum_p in partials:
+            if len(combo) >= limit:
+                continue
+            for pick in options:
+                total = price * pick.odds
+                if total > cap + 1e-9:
+                    continue
+                candidate = combo + (pick,)
+                if len(candidate) >= 2 and total + 1e-9 >= target:
+                    consider(candidate)
+                    continue
+                room = limit - len(candidate)
+                if room <= 0 or total * (MAX_ODDS ** room) + 1e-9 < target:
+                    continue
+                extended.append(
+                    (
+                        candidate,
+                        total,
+                        pick.model_p if not combo else min(min_p, pick.model_p),
+                        sum_p + pick.model_p,
+                    )
+                )
+        partials = _prune_partials(extended)
+    return list(chosen) if chosen else None
+
+
+def _stack_rank(combo: list[SlipPick], target: float, book: str) -> tuple:
+    probabilities = [pick.model_p for pick in combo]
+    preferred = (
+        PREFERRED_BOOKS.index(book) if book in PREFERRED_BOOKS else len(PREFERRED_BOOKS)
+    )
+    return (
+        min(probabilities),
+        sum(probabilities) / len(probabilities),
+        -abs(_product(combo) - target),
+        -preferred,
+    )
+
+
 def _best_from_alts(groups, target):
-    # Bounded dynamic search: retain two distinct price/probability alternatives
-    # per count/log-odds bucket. No fixed match pool or five-leg limit. Prices
-    # and probabilities remain exact; buckets only bound search memory/work.
+    # Most likely line first, stacked until the target, inside the match cap.
+    # A longer line on the same match is only used when five short prices
+    # cannot reach the band.
     if not isfinite(target) or target <= 1:
         return None
-    by_match = {}
+    by_book_match: dict[str, dict[str, list[SlipPick]]] = {}
     for group in groups:
         for pick in group:
-            if _eligible_pick(pick):
-                by_match.setdefault(pick.match.id, []).append(pick)
-    chosen, best = None, None
-    books = sorted({p.book for group in by_match.values() for p in group})
-    for book in books:
-        states = {(0, 0): [((), 1.0, 1.0)]}
-        for group in by_match.values():
-            options = [p for p in group if p.book == book]
-            if not options:
+            if not _eligible_pick(pick):
                 continue
-            updated = {key: list(value) for key, value in states.items()}
-            for alternatives in states.values():
-                for combo, price, probability in alternatives:
-                    for pick in options:
-                        total = price * pick.odds
-                        if total > target * 1.10 + 1e-9:
-                            continue
-                        candidate = combo + (pick,)
-                        joint = probability * pick.model_p
-                        if _valid_combo(candidate, target):
-                            score = (joint, -abs(total - target), -len(candidate))
-                            if best is None or score > best:
-                                chosen, best = candidate, score
-                            # Extra legs can only reduce joint probability and
-                            # increase the price once the target is reached.
-                            continue
-                        key = (len(candidate), int(log(total) / ODDS_BUCKET_WIDTH))
-                        bucket = updated.setdefault(key, [])
-                        if any(
-                            abs(total - old[1]) < 1e-12 and joint <= old[2]
-                            for old in bucket
-                        ):
-                            continue
-                        bucket.append((candidate, total, joint))
-                        bucket.sort(
-                            key=lambda state: (state[2], -state[1]), reverse=True
-                        )
-                        del bucket[2:]
-            states = updated
+            by_book_match.setdefault(pick.book, {}).setdefault(pick.match.id, []).append(pick)
+    chosen, best = None, None
+    for book in sorted(by_book_match):
+        options = [
+            sorted(picks, key=_likelihood_key, reverse=True)
+            for picks in by_book_match[book].values()
+        ]
+        stacked = _stack_most_likely(options, target, book)
+        if not stacked:
+            continue
+        rank = _stack_rank(stacked, target, book)
+        if best is None or rank > best:
+            chosen, best = stacked, rank
     return chosen
 
 
@@ -413,7 +492,7 @@ def _write_day_legs(
                 book=pick.book,
                 published_at=at,
                 kickoff_utc=pick.match.kickoff_utc,
-                policy_version="min70-target-v3",
+                policy_version="min70-likely-stack-v3",
                 probability_lower=pick.lower_p,
             )
         )
@@ -647,7 +726,8 @@ def list_campaigns(
         for campaign in list_active_campaigns(db):
             advance_campaign(db, campaign, time_zone)
     else:
-        observe_existing_results(db)
+        # The archive is large. A catalog read settles open legs only; the
+        # background refresh records observations for newly finished matches.
         settle_campaigns(db)
         db.commit()
     return (

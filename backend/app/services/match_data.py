@@ -188,6 +188,9 @@ def collect_match_data(db, match_ids=None):
                             _upsert_match(db, cache, item, competition)
                         )
                     record_attempt(db, key, "checked")
+        from app.services.apifootball import ingest_national_history
+
+        report["national"] = ingest_national_history(db, upcoming)
         db.commit()
         ids = upcoming_team_history_ids(db, match_ids)["match_ids"]
         # Targeted fixture refreshes finish this sample before predicting.

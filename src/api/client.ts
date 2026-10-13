@@ -132,6 +132,7 @@ export type CatalogResponse = {
   bundles: import('@/src/types/football').MatchBundle[];
   stakeDouble?: import('@/src/types/football').StakeDouble | null;
   campaign?: import('@/src/types/football').Campaign | null;
+  weekendBoard?: import('@/src/types/football').WeekendBoard | null;
 };
 
 export async function fetchCatalog(signal?: AbortSignal, timeZone = 'UTC'): Promise<CatalogResponse> {

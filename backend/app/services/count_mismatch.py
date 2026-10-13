@@ -60,6 +60,11 @@ def mismatch_signal(
     return max(candidates, key=abs)
 
 
+def is_blowout_mismatch(mismatch: float) -> bool:
+    """True when one side is far stronger (Bayern vs Union, not a 0.3 PPG gap)."""
+    return abs(float(mismatch)) >= settings.count_mismatch_blowout_ppg
+
+
 def adjust_count_means(
     lambda_home: float, lambda_away: float, mismatch: float, family: str
 ) -> tuple[float, float, dict]:
@@ -70,6 +75,7 @@ def adjust_count_means(
         "boost": 0.0,
         "dispersion": 0.0,
         "family": family,
+        "blowout": False,
     }
     if family not in MISMATCH_FAMILIES:
         meta["skipped"] = "family_without_blowout_tail"
@@ -78,12 +84,20 @@ def adjust_count_means(
     if abs(mismatch) < floor:
         meta["skipped"] = "even_matchup"
         return lambda_home, lambda_away, meta
+    blowout = is_blowout_mismatch(mismatch)
+    cap = (
+        settings.count_mismatch_boost_cap_blowout
+        if blowout
+        else settings.count_mismatch_boost_cap
+    )
+    dispersion = (
+        settings.count_mismatch_dispersion_blowout
+        if blowout
+        else settings.count_mismatch_dispersion
+    )
     excess = abs(mismatch) - floor
     span = max(1e-6, 1.0 - floor)
-    boost = min(
-        settings.count_mismatch_boost_cap,
-        settings.count_mismatch_boost * excess / span,
-    )
+    boost = min(cap, settings.count_mismatch_boost * excess / span)
     if mismatch >= 0:
         lambda_home = lambda_home * (1.0 + boost)
     else:
@@ -93,7 +107,8 @@ def adjust_count_means(
             "applied": True,
             "skipped": None,
             "boost": round(boost, 3),
-            "dispersion": settings.count_mismatch_dispersion,
+            "dispersion": dispersion,
+            "blowout": blowout,
             "favorite": "home" if mismatch >= 0 else "away",
         }
     )
@@ -111,6 +126,9 @@ def mismatch_under_reason(forecast, selection: str) -> str | None:
     spec = parse_market(forecast.market)
     if not spec or spec.family not in MISMATCH_FAMILIES or spec.line is None:
         return None
+    mismatch = float(meta.get("mismatch") or 0.0)
+    if meta.get("blowout") is True or is_blowout_mismatch(mismatch):
+        return "mismatch_under_uncapped"
     home = float(evidence.get("expected_home") or 0.0)
     away = float(evidence.get("expected_away") or 0.0)
     mean = home if spec.scope == "home" else away if spec.scope == "away" else home + away

@@ -17,8 +17,9 @@ from app.modeling.training import DEFAULT_MARKETS
 from app.modeling.team_context import public_snapshot
 from app.services.quotes import latest_batches, screen_selection
 from app.services.poisson import latest_forecast
-from app.services.market_specs import is_pro_market, market_label, parse_market
-from app.services.favorite_win import consistent_favorite_side, is_favorite_win
+from app.services.market_specs import is_pro_market, is_team_corners_win, market_label, parse_market
+from app.services.favorite_win import consistent_favorite_side
+from app.services.selection_preference import preference_sort_key
 from app.services.evidence import now_utc
 from app.config import settings
 from app.schemas import (
@@ -37,6 +38,8 @@ from app.schemas import (
     MatchOut,
     PredictionOut,
     Probabilities,
+    SameGameBuilderOut,
+    SameGameLegOut,
     SampleProjectionOut,
     Score,
     StatRowOut,
@@ -160,6 +163,10 @@ def selection_title(match: Match, market: str, selection: str) -> str:
         return f"{match.home_team.name} win"
     if market == "1x2" and selection == "away" and match.away_team:
         return f"{match.away_team.name} win"
+    if market == "corners_most" and selection == "home" and match.home_team:
+        return f"{match.home_team.name} to win corners"
+    if market == "corners_most" and selection == "away" and match.away_team:
+        return f"{match.away_team.name} to win corners"
     return market_label(market, selection)
 
 
@@ -178,7 +185,8 @@ CANDIDATE_REASONS = {
     "h2h_conflict": "Withheld because recent head-to-head results conflict with this selection.",
     "cheap_goals_over": "Withheld because this over line is a goal below the form total. 1-1 already cashes Over 1.5.",
     "tight_goals_over": "Withheld because season scoring and conceding do not clearly clear this over line.",
-    "mismatch_under_uncapped": "Withheld because the favorite’s shot or goal rate is not capped against a weaker side.",
+    "mismatch_under_uncapped": "Withheld because a strong side against a much weaker one is not capped; back the favorite rather than the under.",
+    "btts_no_difficult": "Withheld because BTTS no is a hard call; weak attacks still score and we prefer wins, overs, corners and shots.",
 }
 STAT_FIELDS = (
     ("shots", "Shots", None),
@@ -508,9 +516,14 @@ def _selection_candidates(
         )
     out.sort(
         key=lambda item: (
-            is_favorite_win(item.market, item.selection, favorite)
-            and item.status in {"priced", "published"},
-            item.probability,
+            item.status in {"priced", "published"},
+            *preference_sort_key(
+                item.market,
+                item.selection,
+                item.probability,
+                favorite,
+                item.quotedOdds,
+            ),
         ),
         reverse=True,
     )
@@ -540,6 +553,76 @@ def _headline_pick(db: Session, match: Match, at, batches: dict) -> HeadlinePick
         quotedOdds=best.quotedOdds,
         book=best.book,
         isProMarket=best.isProMarket,
+    )
+
+
+SAME_GAME_NOTE = (
+    "Same-match builder from one book. These legs are not independent. "
+    "Model estimates, not a guarantee, and not a daily campaign combination."
+)
+
+
+def same_game_builder(match: Match, candidates: list[CandidateOut]) -> SameGameBuilderOut | None:
+    """Win + team to win corners from the same book. Never mix books or invent a price."""
+    priced = [
+        item
+        for item in candidates
+        if item.status in {"priced", "published"}
+        and item.book
+        and item.quotedOdds is not None
+        and item.quotedOdds > 1
+        and math.isfinite(item.quotedOdds)
+        and math.isfinite(item.probability)
+    ]
+    wins = [
+        item
+        for item in priced
+        if item.market == "1x2" and item.selection in {"home", "away"}
+    ]
+    corners = [item for item in priced if is_team_corners_win(item.market, item.selection)]
+    if not wins or not corners:
+        return None
+    win = wins[0]
+    corner = next(
+        (
+            item
+            for item in corners
+            if item.selection == win.selection and item.book == win.book
+        ),
+        None,
+    )
+    if corner is None:
+        return None
+    combined = win.quotedOdds * corner.quotedOdds
+    joint = win.probability * corner.probability
+    if not math.isfinite(combined) or combined <= 1 or not 0 < joint <= 1:
+        return None
+    win_name = win.label.split(" · ")[0].strip()
+    corner_name = corner.label.split(" · ")[0].strip()
+    return SameGameBuilderOut(
+        label=f"{win_name} + {corner_name} · {model_percent(joint)}% model probability",
+        probability=joint,
+        quotedOdds=round(combined, 4),
+        book=win.book,
+        note=SAME_GAME_NOTE,
+        legs=[
+            SameGameLegOut(
+                market=win.market,
+                selection=win.selection,
+                label=win_name,
+                probability=win.probability,
+                quotedOdds=win.quotedOdds,
+                book=win.book,
+            ),
+            SameGameLegOut(
+                market=corner.market,
+                selection=corner.selection,
+                label=corner_name,
+                probability=corner.probability,
+                quotedOdds=corner.quotedOdds,
+                book=corner.book,
+            ),
+        ],
     )
 
 
@@ -739,6 +822,11 @@ def assemble_bundle(db: Session, match: Match, compact: bool = False) -> MatchBu
         evidenceLayers=evidence_layers,
         candidates=candidates,
         headlinePick=headline,
+        sameGameBuilder=None
+        if compact
+        else same_game_builder(
+            match, _selection_candidates(db, match, HEADLINE_MARKETS, at, batches)
+        ),
     )
 
 

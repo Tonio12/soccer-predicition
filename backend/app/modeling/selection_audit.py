@@ -52,7 +52,8 @@ REASONS = {
     "h2h_conflict": "head-to-head record contradicts this selection",
     "cheap_goals_over": "over sits a goal below the form total; a 1-1 already cashes it",
     "tight_goals_over": "season scoring and conceding do not clearly clear this over line",
-    "mismatch_under_uncapped": "under is withheld because the favorite can over-produce",
+    "mismatch_under_uncapped": "under is withheld; a strong side vs a weak one is not capped",
+    "btts_no_difficult": "BTTS no is withheld; prefer wins, overs, corners and shots",
     "missing_forecast": "no stored forecast for this market",
 }
 
@@ -124,8 +125,9 @@ def _alternatives(groups, target: float, limit: int = 12) -> list[dict[str, Any]
                         ],
                     }
                 )
-    # The picker maximises joint lower-bound probability, then closeness to
-    # target, then the shortest slip.
+    # Review list only. The published slip stacks the most likely options
+    # until the combined price reaches the target. A 1.50 slip stops at four
+    # matches, a 2.00 slip at three, and a 3.00 slip at four.
     combos.sort(
         key=lambda item: (
             item["jointLowerProbability"],

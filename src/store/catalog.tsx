@@ -5,13 +5,14 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { fetchCatalog, isAbortError } from '@/src/api/client';
 import { useToast } from '@/src/components/ui/Toast';
 import { hasVisiblePick } from '@/src/lib/probabilities';
-import type { Campaign, MatchBundle, StakeDouble } from '@/src/types/football';
+import type { Campaign, MatchBundle, StakeDouble, WeekendBoard } from '@/src/types/football';
 import { useSettings } from '@/src/store/settings';
 
 type CatalogContextValue = {
   bundles: MatchBundle[];
   stakeDouble: StakeDouble | null;
   campaign: Campaign | null;
+  weekendBoard: WeekendBoard | null;
   loading: boolean;
   error: string | null;
   lastUpdated: string | null;
@@ -31,6 +32,7 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
   const [bundles, setBundles] = useState<MatchBundle[]>([]);
   const [stakeDouble, setStakeDouble] = useState<StakeDouble | null>(null);
   const [campaign, setCampaign] = useState<Campaign | null>(null);
+  const [weekendBoard, setWeekendBoard] = useState<WeekendBoard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
@@ -55,6 +57,7 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
         setBundles(payload.bundles.filter(hasVisiblePick));
         setStakeDouble(payload.stakeDouble ?? null);
         setCampaign(payload.campaign ?? null);
+        setWeekendBoard(payload.weekendBoard ?? null);
         setUsingDemo(payload.usingDemo);
         setSource(payload.source);
         setLastUpdated(new Date().toISOString());
@@ -119,6 +122,7 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
       bundles,
       stakeDouble,
       campaign,
+      weekendBoard,
       loading,
       error,
       lastUpdated,
@@ -129,7 +133,7 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
       getBundle: (id: string) => bundles.find((bundle) => bundle.match.id === id),
       upsertBundle,
     }),
-    [bundles, campaign, error, lastUpdated, load, loading, offline, source, stakeDouble, upsertBundle, usingDemo],
+    [bundles, campaign, error, lastUpdated, load, loading, offline, source, stakeDouble, upsertBundle, usingDemo, weekendBoard],
   );
 
   return <CatalogContext.Provider value={value}>{children}</CatalogContext.Provider>;

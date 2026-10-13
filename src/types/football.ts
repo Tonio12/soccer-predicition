@@ -122,6 +122,27 @@ export type StakeDouble = {
   legs: StakeDoubleLeg[];
 };
 
+export type WeekendSlip = {
+  id: string;
+  title: string;
+  dayKeys: string[];
+  book: string;
+  combinedOdds: number;
+  combinedProbability: number;
+  probabilityAssumption: string;
+  minimumProbability: number;
+  status: string;
+  note: string;
+  legs: StakeDoubleLeg[];
+};
+
+export type WeekendBoard = {
+  saturday?: WeekendSlip | null;
+  sunday?: WeekendSlip | null;
+  weekend?: WeekendSlip | null;
+  note: string;
+};
+
 export type MarketSelection = {
   id: string;
   market: string;
@@ -182,6 +203,24 @@ export type HeadlinePick = {
   isProMarket?: boolean;
 };
 
+export type SameGameBuilderLeg = {
+  market: string;
+  selection: string;
+  label: string;
+  probability: number;
+  quotedOdds: number;
+  book: string;
+};
+
+export type SameGameBuilder = {
+  label: string;
+  probability: number;
+  quotedOdds: number;
+  book: string;
+  note: string;
+  legs: SameGameBuilderLeg[];
+};
+
 export type MatchBundle = {
   match: Match;
   prediction: Prediction | null;
@@ -198,6 +237,7 @@ export type MatchBundle = {
   evidenceLayers?: EvidenceLayers | null;
   candidates?: MarketCandidate[];
   headlinePick?: HeadlinePick | null;
+  sameGameBuilder?: SameGameBuilder | null;
 };
 
 export type CampaignLeg = {

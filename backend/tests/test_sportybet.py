@@ -64,6 +64,16 @@ def test_find_outcome_maps_standard_sportybet_markets():
                 {"id": "13", "desc": "Under", "odds": "1.90"},
             ],
         },
+        {
+            "id": "80",
+            "name": "Most Corners",
+            "specifier": "",
+            "outcomes": [
+                {"id": "1", "desc": "Home", "odds": "1.55"},
+                {"id": "2", "desc": "Draw", "odds": "8.00"},
+                {"id": "3", "desc": "Away", "odds": "3.20"},
+            ],
+        },
     ]
     home = find_outcome(markets, "1x2", "home")
     assert home["marketId"] == "1" and home["outcomeId"] == "1"
@@ -73,6 +83,8 @@ def test_find_outcome_maps_standard_sportybet_markets():
     assert btts["outcomeId"] == "74"
     corners = find_outcome(markets, "corners_ou_9.5", "under")
     assert corners["marketId"] == "66"
+    most = find_outcome(markets, "corners_most", "home")
+    assert most["marketId"] == "80" and most["outcomeId"] == "1"
     assert find_outcome(markets, "goals_ou_3.5", "over") is None
     assert find_outcome(markets, "1x2", "home")["odds"] == "1.80"
 
@@ -84,6 +96,7 @@ def test_classify_does_not_treat_corners_as_goals():
     assert kind == "corners"
     assert line == 9.5
     assert classify_market({"id": "1", "name": "1X2"})[0] == "1x2"
+    assert classify_market({"id": "80", "name": "Most Corners"})[0] == "corners_most"
     assert outcome_selection("1x2", {"id": "2", "desc": "Draw"}) == "draw"
 
 

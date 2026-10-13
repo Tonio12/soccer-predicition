@@ -113,5 +113,48 @@ def test_close_under_is_withheld_when_the_favorite_can_overproduce():
     forecast.evidence["expected_home"] = 2.4
     forecast.evidence["expected_away"] = 0.8
     assert mismatch_under_reason(forecast, "under") == "mismatch_under_uncapped"
+    forecast.market = "corners_ou_3.5"
+    assert mismatch_under_reason(forecast, "under") is None
     forecast.market = "corners_ou_9.5"
+    assert mismatch_under_reason(forecast, "under") is None
+
+
+def test_blowout_does_not_cap_the_favorite_at_mixed_opposition_form():
+    raw = market_probabilities(score_grid(3.09, 0.88), "goals_ou_7.5")
+    lh, la, meta = adjust_count_means(3.09, 0.88, 1.94, "goals")
+    assert meta["applied"] is True
+    assert meta["blowout"] is True
+    assert meta["boost"] > settings.count_mismatch_boost_cap
+    assert lh > 6.0
+    assert la == 0.88
+    boosted = market_probabilities(
+        score_grid(lh, la, 0.0, meta["dispersion"]), "goals_ou_7.5"
+    )
+    assert raw["under"] > 0.8
+    assert boosted["under"] < raw["under"] - 0.2
+    modest_h, _, modest = adjust_count_means(3.09, 0.88, 0.6, "goals")
+    assert modest["blowout"] is False
+    assert modest["boost"] <= settings.count_mismatch_boost_cap
+    assert modest_h < lh
+
+
+def test_blowout_under_is_withheld_even_on_a_high_line():
+    forecast = type(
+        "F",
+        (),
+        {
+            "market": "goals_ou_7.5",
+            "evidence": {
+                "expected_home": 4.3,
+                "expected_away": 1.2,
+                "mismatch": {"applied": True, "mismatch": 1.94},
+            },
+        },
+    )()
+    assert mismatch_under_reason(forecast, "under") == "mismatch_under_uncapped"
+    assert mismatch_under_reason(forecast, "over") is None
+    forecast.market = "corners_ou_7.5"
+    assert mismatch_under_reason(forecast, "under") is None
+    forecast.evidence["mismatch"] = {"applied": True, "mismatch": 0.4, "blowout": False}
+    forecast.market = "goals_ou_7.5"
     assert mismatch_under_reason(forecast, "under") is None

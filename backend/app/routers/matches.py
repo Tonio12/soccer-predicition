@@ -13,6 +13,7 @@ from app.services.campaigns import (
 )
 from app.services.catalog import assemble_bundle, list_bundles
 from app.services.poisson import refresh_upcoming_predictions
+from app.services.weekend_board import weekend_board
 
 router = APIRouter(prefix="/v1", tags=["matches"])
 
@@ -47,6 +48,7 @@ def get_matches(
         bundles=bundles,
         stakeDouble=current_stake(db, campaign, timeZone),
         campaign=serialize_campaign(db, campaign, timeZone) if campaign else None,
+        weekendBoard=weekend_board(db, timeZone),
     )
 
 

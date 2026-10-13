@@ -62,6 +62,24 @@ def test_unanimous_meetings_never_produce_certainty():
     assert blended["over"] > 0.1
 
 
+def test_two_recent_meetings_move_the_probability():
+    meetings = _meetings(0, 1)
+    rates, n = empirical_rates(meetings, "goals_ou_1.5")
+    assert n == 2
+    assert rates == {"over": 0.0, "under": 1.0}
+    blended, evidence = blend_probabilities(
+        {"over": 0.71, "under": 0.29}, meetings, "goals_ou_1.5"
+    )
+    assert evidence["meetings"] == 2
+    assert evidence["conflict"] is None
+    assert blended["over"] < 0.71
+    assert abs(sum(blended.values()) - 1.0) < 1e-9
+
+
+def test_one_recent_meeting_does_not_move_the_probability():
+    assert empirical_rates(_meetings(0), "goals_ou_1.5") is None
+
+
 def test_stale_meetings_do_not_inform_the_layer():
     """Four meetings from 2010–2012 plus one recent leaves too small a sample."""
     meetings = _meetings(2, 3, 3, 3)

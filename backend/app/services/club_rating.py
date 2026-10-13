@@ -20,6 +20,7 @@ CONNECTOR_COMPETITIONS = {
     "europa",
     "conference",
     "nations",
+    "afcon",
     "libertadores",
     "sudamericana",
     "facup",

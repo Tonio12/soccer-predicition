@@ -437,6 +437,89 @@ def test_fixture_window_is_not_fetched_twice(db, monkeypatch):
     assert len(calls) == first
 
 
+def _nations_row(kickoff, fixture_id=1528864):
+    return {
+        "fixture": {
+            "id": fixture_id,
+            "date": kickoff.isoformat(),
+            "status": {"short": "NS"},
+        },
+        "league": {"id": 5, "name": "UEFA Nations League", "country": "World"},
+        "teams": {
+            "home": {"id": 27, "name": "Portugal", "logo": None, "national": True},
+            "away": {"id": 767, "name": "Wales", "logo": None, "national": True},
+        },
+        "goals": {"home": None, "away": None},
+        "score": {"fulltime": {"home": None, "away": None}},
+    }
+
+
+def test_afcon_uses_the_odd_tournament_year():
+    from datetime import datetime, timezone
+
+    from app.services.apifootball import _league_season, _national_side
+
+    at = datetime(2026, 9, 25, tzinfo=timezone.utc)
+    assert _league_season(36, at) == 2027
+    assert _league_season(5, at) == 2026
+    assert _national_side({"national": None}, "afcon")
+
+
+def test_national_fixture_stays_on_the_country_not_a_club(db):
+    from app.services.apifootball import _upsert_api_fixture
+
+    at = now_utc()
+    db.add(Competition(id="nations", name="UEFA Nations League", provider="api-football"))
+    db.add(Team(id="fd-498", name="Sporting Clube de Portugal"))
+    db.commit()
+    teams = db.query(Team).all()
+    assert _upsert_api_fixture(db, teams, _nations_row(at + timedelta(hours=6)), "nations")
+    match = db.get(Match, "af-1528864")
+    assert match.home_team_id == "af-27"
+    assert db.get(Team, "af-27").name == "Portugal"
+    assert match.away_team_id == "af-767"
+    assert match.home_team_id != "fd-498"
+
+
+def test_national_reupsert_replaces_a_club_binding(db):
+    from app.services.apifootball import _upsert_api_fixture
+
+    at = now_utc()
+    db.add(Competition(id="nations", name="UEFA Nations League", provider="api-football"))
+    db.add(Team(id="fd-498", name="Sporting Clube de Portugal"))
+    db.add(Team(id="af-767", name="Wales"))
+    kickoff = at + timedelta(hours=6)
+    db.add(
+        Match(
+            id="af-1528864",
+            competition_id="nations",
+            home_team_id="fd-498",
+            away_team_id="af-767",
+            kickoff_utc=kickoff,
+            status="scheduled",
+            provider="api-football",
+            updated_at=at,
+        )
+    )
+    db.flush()
+    db.add(
+        ProviderFixture(
+            provider="api-football",
+            fixture_id="1528864",
+            match_id="af-1528864",
+            home_id="27",
+            away_id="767",
+            verified_at=at,
+        )
+    )
+    db.commit()
+    teams = db.query(Team).all()
+    assert _upsert_api_fixture(db, teams, _nations_row(kickoff), "nations")
+    match = db.get(Match, "af-1528864")
+    assert match.home_team_id == "af-27"
+    assert db.get(Team, "af-27").name == "Portugal"
+
+
 def test_live_snapshot_reuses_stored_window(db, monkeypatch):
     from app.config import settings as app_settings
     from app.services import ingest

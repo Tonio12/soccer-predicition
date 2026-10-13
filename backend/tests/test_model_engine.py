@@ -256,6 +256,59 @@ def test_market_anchor_pulls_probabilities_toward_the_consensus():
     assert fitted["home"] == pytest.approx(0.75)
 
 
+def test_campaign_stacks_the_most_likely_lines_until_the_target():
+    """A longer pair can clear the target, but the likelier short lines are stacked."""
+
+    def pick(i, probability, odds, market):
+        return SlipPick(
+            SimpleNamespace(id=str(i), kickoff_utc=now_utc()),
+            market,
+            "over",
+            "A",
+            odds,
+            probability,
+        )
+
+    groups = [
+        [
+            pick(i, 0.80, 1.26, "goals_ou_0.5"),
+            pick(i, 0.74, 1.42, "goals_ou_2.5"),
+        ]
+        for i in range(6)
+    ]
+    chosen = _choose_slip(groups, 2.0)
+    assert len(chosen) == 3
+    assert all(pick.market == "goals_ou_0.5" for pick in chosen)
+    assert all(pick.model_p == 0.80 for pick in chosen)
+    assert 2.0 <= math.prod(pick.odds for pick in chosen) <= 2.2
+
+
+def test_campaign_uses_a_longer_line_rather_than_a_fifth_match():
+    """Four short prices miss 3.00, so the next line on those matches is used."""
+
+    def pick(i, probability, odds, market):
+        return SlipPick(
+            SimpleNamespace(id=str(i), kickoff_utc=now_utc()),
+            market,
+            "over",
+            "A",
+            odds,
+            probability,
+        )
+
+    groups = [
+        [
+            pick(i, 0.92, 1.08, "goals_ou_0.5"),
+            pick(i, 0.76, 1.32, "goals_ou_2.5"),
+        ]
+        for i in range(8)
+    ]
+    chosen = _choose_slip(groups, 3.0)
+    assert len(chosen) == 4
+    assert all(pick.market == "goals_ou_2.5" for pick in chosen)
+    assert 3.0 <= math.prod(pick.odds for pick in chosen) <= 3.3
+
+
 def test_campaign_uses_more_high_probability_picks_instead_of_low_probability_pair():
     def pick(i, p, odds, book="Bet365"):
         return SlipPick(
@@ -268,10 +321,10 @@ def test_campaign_uses_more_high_probability_picks_instead_of_low_probability_pa
         )
 
     first = [pick(i, 0.65, 2**0.5) for i in range(2)]
-    second = [pick(i + 2, 0.82, 2**0.2) for i in range(5)]
+    second = [pick(i + 2, 0.82, 2 ** (1 / 3)) for i in range(3)]
     chosen = _choose_slip([[p] for p in first + second], 2.0)
-    assert len(chosen) == 5
-    assert {p.match.id for p in chosen} == {"2", "3", "4", "5", "6"}
+    assert len(chosen) == 3
+    assert {p.match.id for p in chosen} == {"2", "3", "4"}
 
 
 def test_no_forced_or_mixed_book_slips():
@@ -644,7 +697,7 @@ def test_expanded_count_market_labels():
     assert parse_market("saves_home_ou_3.5").family == "saves"
     assert parse_market("corners_most").scope == "most"
     assert market_label("saves_home_ou_3.5", "over") == "Home saves over 3.5"
-    assert market_label("corners_most", "away") == "Most corners: away"
+    assert market_label("corners_most", "away") == "Away to win corners"
     assert market_label("offsides_ou_3.5", "under") == "Under 3.5 offsides"
 
 def test_strict_provider_parsing_and_missing_stats():
@@ -966,13 +1019,57 @@ def test_latest_stored_odds_remain_eligible_without_expiry(db, monkeypatch):
     assert latest_batches(db, match.id) == {}
 
 
-def test_campaign_stacks_beyond_five_games_to_reach_target():
+def test_one_and_a_half_odds_stop_at_four_selections():
+    """Six short prices clear 1.50. The slip must still stay at three or four."""
+
+    def pick(i, probability, odds, market="goals_ou_0.5"):
+        return SlipPick(
+            SimpleNamespace(id=str(i), kickoff_utc=now_utc()),
+            market,
+            "over",
+            "A",
+            odds,
+            probability,
+        )
+
+    # 1.08 ** 6 is about 1.59, which is the six-leg slip. Four of them stay under 1.50.
+    assert _choose_slip([[pick(i, 0.92, 1.08)] for i in range(8)], 1.5) == []
+    groups = [
+        [pick(i, 0.92, 1.08), pick(i, 0.80, 1.15, "goals_ou_1.5")]
+        for i in range(8)
+    ]
+    chosen = _choose_slip(groups, 1.5)
+    assert 3 <= len(chosen) <= 4
+    assert 1.5 <= math.prod(pick.odds for pick in chosen) <= 1.65
+
+
+def test_two_odds_stop_at_three_matches_and_three_odds_at_four():
+    def pick(i, odds):
+        return SlipPick(
+            SimpleNamespace(id=str(i), kickoff_utc=now_utc()),
+            "goals_ou_1.5",
+            "over",
+            "A",
+            odds,
+            0.9,
+        )
+
+    two = _choose_slip([[pick(i, 1.26)] for i in range(6)], 2.0)
+    assert len(two) == 3
+    assert 2.0 <= math.prod(p.odds for p in two) <= 2.2
+
+    three = _choose_slip([[pick(i, 1.32)] for i in range(6)], 3.0)
+    assert len(three) == 4
+    assert 3.0 <= math.prod(p.odds for p in three) <= 3.3
+    # Four legs at 1.20 stay under 3.00, and a fifth match is not allowed.
+    assert _choose_slip([[pick(i, 1.20)] for i in range(8)], 3.0) == []
+
+
+def test_campaign_will_not_use_a_sixth_match():
     picks = [SlipPick(SimpleNamespace(id=str(i), kickoff_utc=now_utc()),
                       "goals_ou_3.5", "under", "A", 1.1, 0.95) for i in range(14)]
-    selected = _choose_slip([[p] for p in picks], 3.0)
-    assert len(selected) == 12
-    assert 3 <= math.prod(p.odds for p in selected) <= 3.3
-    assert all(p.model_p >= 0.8 for p in selected)
+    # Four legs at 1.10 stay under 3.00, and a fifth match is not allowed.
+    assert _choose_slip([[p] for p in picks], 3.0) == []
 
 
 def test_campaign_threshold_is_per_pick_and_not_rounded_or_averaged():
@@ -989,9 +1086,10 @@ def test_campaign_considers_all_matches_and_alternative_goal_lines():
     def pick(i, p, odds, market="goals_ou_3.5"):
         return SlipPick(SimpleNamespace(id=str(i), kickoff_utc=now_utc()),
                         market, "under", "A", odds, p)
-    groups = [[pick(i, .5, 1.5, "goals_ou_2.5"), pick(i, .95, 1.1)] for i in range(30)]
-    selected = _choose_slip(groups, 10.0)
-    assert len(selected) == 25
+    groups = [[pick(i, .5, 1.5, "goals_ou_2.5"), pick(i, .95, 1.32)] for i in range(30)]
+    selected = _choose_slip(groups, 3.0)
+    assert len(selected) == 4
     assert all(p.market == "goals_ou_3.5" for p in selected)
-    assert len({p.match.id for p in selected}) == 25
+    assert len({p.match.id for p in selected}) == 4
+    assert 3 <= math.prod(p.odds for p in selected) <= 3.3
     assert not _choose_slip(groups[:2], 3.0)

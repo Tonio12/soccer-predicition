@@ -267,10 +267,16 @@ def make_forecast(db, match, market, at, batches=None):
             rho = alpha = 0.0
         corners_meta = None
         if family == "corners" and not rich:
+            from app.services.club_rating import club_strength_delta
             from app.services.corners_form import apply_corner_means
 
             mixed = apply_corner_means(
-                rows, at, match.home_team_id, match.away_team_id, (lh, la)
+                rows,
+                at,
+                match.home_team_id,
+                match.away_team_id,
+                (lh, la),
+                club_delta=club_strength_delta(db, match, at, demo),
             )
             if mixed[0] is not None:
                 lh, la, corners_meta = mixed

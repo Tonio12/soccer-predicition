@@ -494,7 +494,9 @@ def empirical_rates(
                 break
         if counted:
             usable += 1
-    if usable < 3:
+    # Two recent meetings are enough to move the probability. A conflicting
+    # pick is still withheld only when the larger conflict sample is present.
+    if usable < 2:
         return None
     return {key: counts[key] / usable for key in outcomes}, usable
 

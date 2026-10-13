@@ -40,6 +40,7 @@ API_FOOTBALL_COMPETITIONS = {
     3: ("europa", "UEFA Europa League"),
     848: ("conference", "UEFA Europa Conference League"),
     5: ("nations", "UEFA Nations League"),
+    36: ("afcon", "AFCON Qualification"),
     140: ("laliga", "La Liga"),
     141: ("segunda", "Segunda División"),
     143: ("copadelrey", "Copa del Rey"),
@@ -427,6 +428,8 @@ COMPETITION_IDENTITIES = {
     "copadobrasil": ("Copa Do Brasil", "Brazil"),
     "sudamericana": ("CONMEBOL Sudamericana", "World"),
     "nations": ("UEFA Nations League", "World"),
+    "afcon": ("Africa Cup of Nations - Qualification", "World"),
+    "afcon": ("Africa Cup of Nations - Qualification", "World"),
     "jupiler": ("Jupiler Pro League", "Belgium"),
 }
 
@@ -512,7 +515,27 @@ def _ensure_competition(db: Session, competition_id: str, name: str) -> None:
     db.flush()
 
 
-def _resolve_team_id(db: Session, teams: list[Team], api_id, name: str, logo) -> str:
+NATIONAL_COMPETITIONS = {"nations", "afcon"}
+
+
+def _national_side(side: dict, competition_id: str) -> bool:
+    """Country sides must not inherit a club that merely contains the country token."""
+    if side.get("national") is True:
+        return True
+    return competition_id in NATIONAL_COMPETITIONS or str(competition_id).startswith(
+        "intl-"
+    )
+
+
+def _resolve_team_id(
+    db: Session,
+    teams: list[Team],
+    api_id,
+    name: str,
+    logo,
+    *,
+    national: bool = False,
+) -> str:
     existing = db.get(Team, f"af-{api_id}")
     if existing:
         if name and existing.name != name:
@@ -520,6 +543,14 @@ def _resolve_team_id(db: Session, teams: list[Team], api_id, name: str, logo) ->
         if logo and not existing.crest_url:
             existing.crest_url = logo
         return existing.id
+    # "Portugal" is a subset of "Sporting Clube de Portugal". National fixtures
+    # keep the API id instead of that club.
+    if national:
+        team = Team(id=f"af-{api_id}", name=name or f"Team {api_id}", crest_url=logo)
+        db.add(team)
+        db.flush()
+        teams.append(team)
+        return team.id
     hits = [team for team in teams if names_match(team.name, name)]
     exact = [team for team in hits if team.name.casefold() == name.casefold()]
     if len(exact) == 1:
@@ -609,6 +640,17 @@ def _season_year(at: datetime | None = None) -> int:
     return now.year if now.month >= 7 else now.year - 1
 
 
+def _league_season(league_id: int, at: datetime | None = None) -> int:
+    """CAF tags AFCON qualification on the tournament year, which is odd.
+
+    A September 2026 European season is 2026, but these qualifiers are season 2027.
+    """
+    if league_id == 36:
+        calendar = (at or datetime.now(timezone.utc)).year
+        return calendar if calendar % 2 else calendar + 1
+    return _season_year(at)
+
+
 def _competition_from_row(row: dict) -> tuple[str, str] | None:
     league_id = (row.get("league") or {}).get("id")
     try:
@@ -653,8 +695,15 @@ def _upsert_api_fixture(db: Session, teams: list[Team], row: dict, competition_i
         .filter_by(provider="api-football", fixture_id=str(fixture_id))
         .first()
     )
-    existing = None if mapped else _existing_match(
-        db, home.get("name") or "", away.get("name") or "", kickoff
+    home_national = _national_side(home, competition_id)
+    away_national = _national_side(away, competition_id)
+    # A country name can collide with a club kickoff. Keep the API fixture.
+    existing = (
+        None
+        if mapped or home_national or away_national
+        else _existing_match(
+            db, home.get("name") or "", away.get("name") or "", kickoff
+        )
     )
     match_id = (
         mapped.match_id
@@ -664,18 +713,28 @@ def _upsert_api_fixture(db: Session, teams: list[Team], row: dict, competition_i
         else f"af-{fixture_id}"
     )
     home_id = _resolve_team_id(
-        db, teams, home["id"], home.get("name") or "Home", home.get("logo")
+        db,
+        teams,
+        home["id"],
+        home.get("name") or "Home",
+        home.get("logo"),
+        national=home_national,
     )
     away_id = _resolve_team_id(
-        db, teams, away["id"], away.get("name") or "Away", away.get("logo")
+        db,
+        teams,
+        away["id"],
+        away.get("name") or "Away",
+        away.get("logo"),
+        national=away_national,
     )
     status = _api_status(row)
     home_score, away_score = _api_score(row)
     row_match = db.get(Match, match_id)
     values = dict(
         competition_id=row_match.competition_id if row_match else competition_id,
-        home_team_id=home_id if not row_match else row_match.home_team_id,
-        away_team_id=away_id if not row_match else row_match.away_team_id,
+        home_team_id=home_id if not row_match or home_national else row_match.home_team_id,
+        away_team_id=away_id if not row_match or away_national else row_match.away_team_id,
         kickoff_utc=kickoff,
         status=status,
         updated_at=datetime.now(timezone.utc),
@@ -699,6 +758,164 @@ def _upsert_api_fixture(db: Session, teams: list[Team], row: dict, competition_i
     register_fixture(db, row_match, row)
     observe_result(db, row_match)
     return True
+
+
+def _history_competition(row: dict, *, keep_unlisted: bool = False) -> tuple[str, str] | None:
+    """League for a finished sample row. Unlisted international events still count.
+
+    API-Football often omits ``national`` on fixture teams. A history pull for a
+    country side still has to keep World Cup and friendly results, or the model
+    has no sample and returns no prediction.
+    """
+    mapped = _competition_from_row(row)
+    if mapped:
+        return mapped
+    sides = row.get("teams") or {}
+    home = sides.get("home") or {}
+    away = sides.get("away") or {}
+    if not keep_unlisted and not (home.get("national") or away.get("national")):
+        return None
+    league = row.get("league") or {}
+    name = league.get("name") or "International"
+    try:
+        league_id = int(league.get("id"))
+    except (TypeError, ValueError):
+        return ("international", name)
+    return (f"intl-{league_id}", name)
+
+
+def _finished_count(db: Session, team_id: str) -> int:
+    return (
+        db.query(Match)
+        .filter(
+            Match.status == "finished",
+            (Match.home_team_id == team_id) | (Match.away_team_id == team_id),
+        )
+        .count()
+    )
+
+
+def ingest_national_history(db: Session, matches: list[Match]) -> dict:
+    """Give international sides a finished sample so a forecast can be built.
+
+    Club history comes from football-data ids. Nations League sides are API-Football
+    ids, so that path never runs and the model returns no prediction. A country
+    token can also bind the fixture to a club (Portugal → Sporting); those bindings
+    are put back on the national id before the sample is pulled.
+    """
+    from app.services.match_data import recent_attempt, record_attempt
+
+    report = {
+        "rebound": 0,
+        "history_requests": 0,
+        "history_written": 0,
+        "history_reason": None,
+    }
+    _hydrate_rate_limit(db)
+    if not settings.api_football_key or not api_football_available():
+        report["history_reason"] = "api_football_unavailable"
+        return report
+    teams = db.query(Team).all()
+    refetch: list[str] = []
+    for match in matches:
+        if match.competition_id not in NATIONAL_COMPETITIONS:
+            continue
+        mapping = (
+            db.query(ProviderFixture)
+            .filter_by(provider="api-football", match_id=match.id)
+            .first()
+        )
+        if not mapping or not mapping.home_id or not mapping.away_id:
+            continue
+        changed = False
+        for attr, api_id in (
+            ("home_team_id", mapping.home_id),
+            ("away_team_id", mapping.away_id),
+        ):
+            expected = f"af-{api_id}"
+            if getattr(match, attr) == expected:
+                continue
+            if db.get(Team, expected) is None:
+                team = Team(id=expected, name=f"Team {api_id}")
+                db.add(team)
+                db.flush()
+                teams.append(team)
+            setattr(match, attr, expected)
+            changed = True
+        if changed:
+            report["rebound"] += 1
+            refetch.append(str(mapping.fixture_id))
+    needed: list[str] = []
+    seen: set[str] = set()
+    for match in matches:
+        if match.competition_id not in NATIONAL_COMPETITIONS:
+            continue
+        for team_id in (match.home_team_id, match.away_team_id):
+            if team_id in seen or not (
+                team_id.startswith("af-") and team_id[3:].isdigit()
+            ):
+                continue
+            seen.add(team_id)
+            if _finished_count(db, team_id) >= settings.prediction_min_team_matches:
+                continue
+            needed.append(team_id)
+    if not refetch and not needed:
+        return report
+    try:
+        with httpx.Client(
+            timeout=20.0, headers=_headers(), base_url=settings.api_football_base
+        ) as client:
+            for offset in range(0, len(refetch), _FIXTURE_ID_BATCH):
+                if not api_football_available():
+                    break
+                batch = refetch[offset : offset + _FIXTURE_ID_BATCH]
+                for row in _fetch_pages(
+                    client, "/fixtures", {"ids": "-".join(batch)}
+                ):
+                    comp = _history_competition(row) or (
+                        "nations",
+                        "UEFA Nations League",
+                    )
+                    _ensure_competition(db, comp[0], comp[1])
+                    _upsert_api_fixture(db, teams, row, comp[0])
+            for team_id in needed:
+                if (
+                    report["history_requests"]
+                    >= settings.api_team_history_request_limit
+                ):
+                    break
+                if not api_football_available():
+                    report["history_reason"] = "rate_limited"
+                    break
+                key = "af-team-history:" + team_id
+                if recent_attempt(db, key, settings.team_history_refresh_hours):
+                    continue
+                report["history_requests"] += 1
+                response = client.get(
+                    "/fixtures",
+                    params={
+                        "team": team_id[3:],
+                        "last": settings.team_history_matches + 3,
+                    },
+                )
+                rows = _rows_from_response(response)
+                if response.status_code != 200 or not api_football_available():
+                    record_attempt(db, key, "request_failed")
+                    report["history_reason"] = "provider_request_failed"
+                    break
+                record_attempt(db, key, "checked")
+                for row in rows:
+                    if _api_status(row) != "finished":
+                        continue
+                    comp = _history_competition(row, keep_unlisted=True)
+                    if not comp:
+                        continue
+                    _ensure_competition(db, comp[0], comp[1])
+                    if _upsert_api_fixture(db, teams, row, comp[0]):
+                        report["history_written"] += 1
+        return report
+    finally:
+        _persist_rate_limit(db)
 
 
 def _pending_campaign_fixture_ids(db: Session) -> list[str]:
@@ -791,7 +1008,6 @@ def ingest_api_football_fixtures(db: Session) -> int:
     today = datetime.now(timezone.utc).date()
     start = (today - timedelta(days=FIXTURE_PAST_DAYS)).isoformat()
     end = (today + timedelta(days=FIXTURE_AHEAD_DAYS)).isoformat()
-    season = _season_year()
     teams = db.query(Team).all()
     count = 0
     recorded = False
@@ -802,6 +1018,7 @@ def ingest_api_football_fixtures(db: Session) -> int:
             for league_id, (competition_id, name) in API_FOOTBALL_COMPETITIONS.items():
                 if not api_football_available():
                     break
+                season = _league_season(league_id)
                 key = _fixture_window_key(league_id, season, start, end)
                 if recent_attempt(db, key, _FIXTURE_WINDOW_HOURS):
                     continue

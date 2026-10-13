@@ -66,6 +66,7 @@ export default function RootLayout() {
                   }}>
                   <Stack.Screen name="(tabs)" />
                   <Stack.Screen name="match/[id]" />
+                  <Stack.Screen name="campaign/[id]" />
                   <Stack.Screen name="combination" />
                   <Stack.Screen name="gallery" />
                 </Stack>

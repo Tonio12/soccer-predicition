@@ -156,7 +156,11 @@ def screen_selection(
         return "h2h_conflict"
     from app.services.count_mismatch import mismatch_under_reason
     from app.services.goals_ou_form import goals_over_reason
+    from app.services.selection_preference import selection_withhold_reason
 
+    preference_reason = selection_withhold_reason(quote.market, selection)
+    if preference_reason:
+        return preference_reason
     mismatch_reason = mismatch_under_reason(forecast, selection)
     if mismatch_reason:
         return mismatch_reason

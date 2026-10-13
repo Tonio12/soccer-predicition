@@ -136,7 +136,7 @@ def test_headline_uses_the_win_when_the_favourite_keeps_winning(db):
     assert bundle.headlinePick.label.startswith("b win")
 
 
-def test_headline_stays_on_the_total_when_the_favourite_is_not_winning(db):
+def test_headline_prefers_the_win_line_over_a_higher_over(db):
     match = fixture(db, id="future-mixed")
     at = now_utc()
     _mixed_strip(db, "b", "c", at)
@@ -144,5 +144,6 @@ def test_headline_stays_on_the_total_when_the_favourite_is_not_winning(db):
     db.commit()
     bundle = assemble_bundle(db, match, compact=True)
     assert bundle.headlinePick is not None
-    assert bundle.headlinePick.market == "goals_ou_1.5"
-    assert bundle.headlinePick.selection == "over"
+    assert bundle.headlinePick.market == "1x2"
+    assert bundle.headlinePick.selection == "away"
+

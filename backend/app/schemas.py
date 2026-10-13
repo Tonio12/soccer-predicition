@@ -190,6 +190,27 @@ class StakeDoubleOut(BaseModel):
     legs: list[StakeDoubleLegOut] = Field(default_factory=list)
 
 
+class WeekendSlipOut(BaseModel):
+    id: str
+    title: str
+    dayKeys: list[str] = Field(default_factory=list)
+    book: str
+    combinedOdds: float
+    combinedProbability: float
+    probabilityAssumption: str
+    minimumProbability: float = 0.70
+    status: str = "open"
+    note: str
+    legs: list[StakeDoubleLegOut] = Field(default_factory=list)
+
+
+class WeekendBoardOut(BaseModel):
+    saturday: WeekendSlipOut | None = None
+    sunday: WeekendSlipOut | None = None
+    weekend: WeekendSlipOut | None = None
+    note: str
+
+
 class MarketOut(BaseModel):
     id: str
     market: str
@@ -203,6 +224,24 @@ class MarketOut(BaseModel):
     modelVersion: str | None = None
     factors: list[FactorOut] = Field(default_factory=list)
     isDemo: bool = False
+
+
+class SameGameLegOut(BaseModel):
+    market: str
+    selection: str
+    label: str
+    probability: float
+    quotedOdds: float
+    book: str
+
+
+class SameGameBuilderOut(BaseModel):
+    label: str
+    probability: float
+    quotedOdds: float
+    book: str
+    note: str
+    legs: list[SameGameLegOut] = Field(default_factory=list)
 
 
 class MatchBundleOut(BaseModel):
@@ -221,6 +260,7 @@ class MatchBundleOut(BaseModel):
     evidenceLayers: EvidenceLayersOut | None = None
     candidates: list[CandidateOut] = Field(default_factory=list)
     headlinePick: HeadlinePickOut | None = None
+    sameGameBuilder: SameGameBuilderOut | None = None
 
 
 class CampaignLegOut(BaseModel):
@@ -292,6 +332,7 @@ class CatalogOut(BaseModel):
     bundles: list[MatchBundleOut]
     stakeDouble: StakeDoubleOut | None = None
     campaign: CampaignOut | None = None
+    weekendBoard: WeekendBoardOut | None = None
 
 
 class HealthOut(BaseModel):

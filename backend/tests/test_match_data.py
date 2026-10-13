@@ -86,6 +86,75 @@ def test_collects_both_teams_reuses_history_and_rejects_unrelated_results(
     assert len(calls) == 2
 
 
+def test_nations_sides_get_api_football_history(db, monkeypatch):
+    at = now_utc()
+    db.add(Competition(id="nations", name="UEFA Nations League", provider="api-football"))
+    db.add(Team(id="af-27", name="Portugal"))
+    db.add(Team(id="af-767", name="Wales"))
+    db.flush()
+    match = Match(
+        id="af-1528864",
+        competition_id="nations",
+        home_team_id="af-27",
+        away_team_id="af-767",
+        kickoff_utc=at + timedelta(hours=6),
+        status="scheduled",
+        provider="api-football",
+        updated_at=at,
+    )
+    db.add(match)
+    db.commit()
+    monkeypatch.setattr(settings, "football_data_token", "")
+    monkeypatch.setattr(settings, "api_football_key", "test")
+    monkeypatch.setattr(settings, "api_football_base", "https://api.test")
+    from app.services import apifootball
+
+    apifootball._rate_limited_until = 0.0
+    calls = []
+
+    def finished(team_id, fixture_id):
+        return {
+            "fixture": {
+                "id": fixture_id,
+                "date": (at - timedelta(days=20)).isoformat(),
+                "status": {"short": "FT"},
+            },
+            "league": {"id": 10, "name": "Friendlies", "country": "World"},
+            "teams": {
+                "home": {
+                    "id": int(team_id),
+                    "name": "Portugal" if team_id == "27" else "Wales",
+                },
+                "away": {"id": 1094, "name": "Armenia"},
+            },
+            "goals": {"home": 2, "away": 0},
+            "score": {"fulltime": {"home": 2, "away": 0}},
+        }
+
+    def handler(request):
+        team = request.url.params.get("team")
+        calls.append(team)
+        if team in {"27", "767"}:
+            return httpx.Response(
+                200,
+                json={"response": [finished(team, 9000 + int(team))]},
+            )
+        return httpx.Response(200, json={"response": []})
+
+    mock_http(monkeypatch, handler)
+    monkeypatch.setattr(
+        statistics_feed, "ingest_statistics", lambda *a, **kw: {"written": 0}
+    )
+    monkeypatch.setattr(
+        "app.services.h2h.sync_head_to_head", lambda *a, **kw: {"written": 0}
+    )
+    report = match_data.collect_match_data(db, [match.id])
+    assert set(calls) == {"27", "767"}
+    assert report["national"]["history_written"] == 2
+    assert db.query(Match).filter(Match.status == "finished").count() == 2
+    assert match_data.collect_match_data(db, [match.id])["national"]["history_requests"] == 0
+
+
 def test_provider_failure_preserves_cache_and_stops_remaining_history(db, monkeypatch):
     upcoming(db)
     monkeypatch.setattr(settings, "football_data_token", "test")

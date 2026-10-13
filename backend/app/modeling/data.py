@@ -290,6 +290,8 @@ def match_sample(db, match, cutoff, family="goals", per_team=None, demo=False):
                 ),
                 home_value=home.values[family],
                 away_value=away.values[family],
+                home_possession=home.values.get("possession"),
+                away_possession=away.values.get("possession"),
                 observation_ids=[home.id, away.id],
             )
         )

@@ -3,6 +3,7 @@ import { StyleSheet, View, type ColorValue } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MotionIcon } from '@/src/components/ui/MotionIcon';
+import { Text } from '@/src/components/ui/Text';
 import { MatchesFilterProvider } from '@/src/store/filters';
 import { color, editorial, fontFamily, layout, radius, space, type, zIndex } from '@/src/theme/tokens';
 
@@ -11,7 +12,7 @@ function TabIcon({
   color: iconColor,
   focused,
 }: {
-  name: 'home' | 'picks' | 'campaign' | 'account' | 'bookmark';
+  name: 'home' | 'picks' | 'calendar' | 'campaign' | 'account' | 'bookmark';
   color: ColorValue;
   focused: boolean;
 }) {
@@ -33,11 +34,21 @@ export default function TabLayout() {
           tabBarHideOnKeyboard: true,
           tabBarActiveTintColor: color.accent.primary,
           tabBarInactiveTintColor: color.text.muted,
-          tabBarLabelStyle: {
-            fontFamily: fontFamily.semibold,
-            fontSize: type.caption.fontSize,
-            lineHeight: type.caption.lineHeight,
-          },
+          tabBarLabel: ({ color: labelColor, children }) => (
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.75}
+              style={{
+                color: labelColor,
+                fontFamily: fontFamily.semibold,
+                fontSize: type.caption.fontSize,
+                lineHeight: type.caption.lineHeight,
+                textAlign: 'center',
+              }}>
+              {children}
+            </Text>
+          ),
           tabBarIconStyle: styles.iconSlot,
           tabBarItemStyle: styles.item,
           tabBarStyle: [
@@ -76,6 +87,15 @@ export default function TabLayout() {
             href: null,
             tabBarIcon: ({ color: iconColor, focused }) => (
               <TabIcon name="bookmark" color={iconColor} focused={focused} />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="weekend"
+          options={{
+            title: 'Weekend',
+            tabBarIcon: ({ color: iconColor, focused }) => (
+              <TabIcon name="calendar" color={iconColor} focused={focused} />
             ),
           }}
         />

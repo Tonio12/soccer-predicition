@@ -40,7 +40,9 @@ export function CampaignSummary({ campaign = null, demo = false, interactive = t
       disabled={!interactive}
       accessibilityRole={interactive ? 'link' : undefined}
       accessibilityLabel={interactive ? (campaign ? 'View campaign' : 'Create a campaign') : undefined}
-      onPress={() => router.push('/campaigns')}
+      onPress={() =>
+        router.push(campaign ? `/campaign/${encodeURIComponent(campaign.id)}` : '/(tabs)/campaigns')
+      }
       style={({ pressed }) => [styles.card, compact && styles.compact, pressed && styles.pressed]}>
       <View style={styles.row}>
         <Icon name="trophy" size={layout.iconNav} color={color.accent.primary} />

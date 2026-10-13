@@ -56,6 +56,11 @@ def parse_market(market: str) -> MarketSpec | None:
     return MarketSpec(family, scope or "total", line)
 
 
+def is_team_corners_win(market: str, selection: str) -> bool:
+    """True for home/away most-corners, not the total over/under."""
+    return market == "corners_most" and selection in {"home", "away"}
+
+
 def is_pro_market(market: str) -> bool:
     spec = parse_market(market)
     return bool(spec and spec.family not in {"1x2", "btts", "goals"})
@@ -73,10 +78,11 @@ def market_label(market: str, selection: str) -> str:
         )
     if spec.scope == "most":
         noun = "shots" if spec.family == "shots" else "corners"
-        side = {"home": "home", "away": "away", "draw": "draw"}[selection]
         if selection == "draw":
             return f"Most {noun}: draw"
-        return f"Most {noun}: {side}"
+        if noun == "corners":
+            return f"{'Home' if selection == 'home' else 'Away'} to win corners"
+        return f"Most {noun}: {selection}"
     family = spec.family.replace("_", " ")
     if spec.scope == "total":
         return f"{selection.title()} {spec.line:g} {family}"

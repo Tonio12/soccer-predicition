@@ -104,6 +104,7 @@ export function dayStatusCopy(status: string) {
   if (status === 'lost') return 'Lost';
   if (status === 'void') return 'Void';
   if (status === 'open') return 'Open';
+  if (status === 'stopped') return 'Stopped';
   if (status === 'upcoming') return 'Opens closer to that day';
   if (status === 'skipped') return 'No qualifying combination that day';
   return status;

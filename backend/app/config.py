@@ -41,13 +41,24 @@ class Settings(BaseSettings):
     corners_form_home_factor: float = 1.06
     corners_form_venue_prior: float = 4.0
     # Strong sides over-produce shots and goals against weak ones; do not cap the
-    # favorite at its mixed-opposition average. Corners stay off this path.
-    # PPG units are (home−away)/3.
+    # favorite at its mixed-opposition average. Corners stay off this path:
+    # volume is playstyle, not a quality mismatch. PPG units are (home−away)/3.
+    # A blowout gap (Bayern vs Union ~1.9) uses a higher boost so 7-0 is in the
+    # tail, not Under 7.5.
     count_mismatch_min_ppg: float = 0.25
     count_mismatch_boost: float = 0.70
     count_mismatch_boost_cap: float = 0.40
+    count_mismatch_blowout_ppg: float = 1.0
+    count_mismatch_boost_cap_blowout: float = 1.50
     count_mismatch_dispersion: float = 0.18
+    count_mismatch_dispersion_blowout: float = 0.28
     count_mismatch_under_line_factor: float = 1.20
+    # Possession-heavy favorites starve the other side of corners. Strength
+    # without the ball does not cut the opponent's corner line.
+    corners_possession_min_gap: float = 0.10
+    corners_possession_min_matches: int = 4
+    corners_possession_cut: float = 1.6
+    corners_possession_cut_cap: float = 0.55
     # Headline/campaigns prefer the 1x2 win when one side is clearly in front
     # and has actually been winning, not when a total merely has a higher %.
     favorite_win_min_probability: float = 0.58
@@ -69,6 +80,8 @@ class Settings(BaseSettings):
     statistics_daily_budget: int = 6000
     stats_sync_limit: int = 30
     team_history_request_limit: int = 2
+    # One API-Football call per national side that still has a thin finished sample.
+    api_team_history_request_limit: int = 24
     # Enough for one fixture's home+away last-12 sample plus fixture-mapping calls.
     team_statistics_request_limit: int = 48
     team_history_refresh_hours: int = 6
