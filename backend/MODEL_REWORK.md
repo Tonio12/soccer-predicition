@@ -87,3 +87,21 @@ treat the 1x2 "validated" flag as optimistic.
 - Fresh layer backtest (`.local/backtests/round2.json`): log loss and Brier equal the
   previous run (1x2 1.0231/0.6129, BTTS 0.6844/0.4914, goals 3.5 0.6034/0.4140). The
   gated layer config is unchanged, so the H2H cap did not move these numbers.
+
+## Round 3: API cache, injuries and lineups
+
+- `services/http_cache.py`: DB-backed response cache (`api_cache`) and call log
+  (`api_call_log`) behind every API-Football call. Final data is never refetched.
+- `services/availability.py`: injuries (one call per 20 fixtures in the next 3 days,
+  cached 6 hours) and lineups (only within 90 minutes of kickoff, polled every 10 minutes
+  until published, then final). Rows keep nulls; `first_seen_at` / `available_at` are our
+  fetch times, never the provider's fixture timestamp.
+- Feature: `lineup_delta` in [-1, 1] from the count of players listed "Missing Fixture"
+  (home minus away, saturating at 5), written to `feature_observations` with its
+  observation time. It is count-based because the database has no per-player minutes or
+  goal involvement to weight by.
+- It is not served. The layer backtest reports `availability_ablation` with
+  `insufficient_history` until 300 finished fixtures have a pre-kickoff observation, the
+  same threshold as the market anchor.
+- Expected paid calls: about 30 to 40 a day for injuries and roughly 100 to 150 for
+  lineups at around 40 fixtures a day, so under 200.
