@@ -189,7 +189,8 @@ def _match_ranked_picks(
     at = now_utc()
     # A campaign leg needs a recent price; displayed odds may stay non-expiring.
     batches = latest_batches(
-        db, match.id, at, max_age_minutes=settings.campaign_odds_max_age_minutes
+        db, match.id, at, max_age_minutes=settings.campaign_odds_max_age_minutes,
+        by_capture=True
     )
     picks = []
     for (book, market), quotes in batches.items():
@@ -798,7 +799,8 @@ def _unreachable_message(
         priced = [
             m
             for m in matches
-            if latest_batches(db, m.id, at, max_age_minutes=settings.campaign_odds_max_age_minutes)
+            if latest_batches(db, m.id, at, max_age_minutes=settings.campaign_odds_max_age_minutes,
+        by_capture=True)
         ]
         if not priced:
             return (
@@ -874,9 +876,15 @@ def preview_campaign(
             )
         elif offset == 0:
             message = _unreachable_message(db, time_zone, day, target, rules)
+    from app.services.odds_refresher import odds_health
+
+    health = odds_health(db)
     return {
         "feasible": bool(out_days),
         "slips": out_days,
+        "pricesNewestAt": health["newestPriceAt"],
+        "pricesNewestAgeMinutes": health["newestPriceAgeMinutes"],
+        "pricesStale": health["status"] == "stale",
         "message": message if not out_days else None,
         "targetOdds": target,
         "days": length,

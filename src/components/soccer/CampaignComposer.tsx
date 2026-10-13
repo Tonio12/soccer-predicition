@@ -40,6 +40,13 @@ type CampaignComposerProps = {
 
 const MAX_PINNABLE = 8;
 
+function formatAge(minutes: number): string {
+  if (minutes < 1) return 'under a minute';
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours} h` : `${Math.floor(hours / 24)} days`;
+}
+
 function toggle<T>(list: T[], value: T): T[] {
   return list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
 }
@@ -356,6 +363,13 @@ function PreviewPanel({
   return (
     <GlassCard style={styles.preview}>
       <Text variant="h3">Preview combination</Text>
+      {state.kind === 'ready' && state.preview.pricesNewestAgeMinutes != null ? (
+        <Text variant="caption" tone={state.preview.pricesStale ? 'warning' : 'muted'}>
+          {state.preview.pricesStale
+            ? `Bookmaker prices are out of date (last updated ${formatAge(state.preview.pricesNewestAgeMinutes)} ago). They refresh automatically; try again soon.`
+            : `Prices updated ${formatAge(state.preview.pricesNewestAgeMinutes)} ago`}
+        </Text>
+      ) : null}
       {blocked || state.kind === 'idle' ? (
         <Text tone="secondary">Fix the issue shown under the Start button to see what this would build.</Text>
       ) : state.kind === 'loading' ? (

@@ -509,3 +509,17 @@ class StatisticsJob(Base):
 
 event.listen(StatPayload, "before_update", _immutable_evidence)
 event.listen(StatPayload, "before_delete", _immutable_evidence)
+
+
+class OddsRefreshRun(Base):
+    """One cycle of the scheduled bookmaker price refresh, for health and auditing."""
+
+    __tablename__ = "odds_refresh_runs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fixtures_due: Mapped[int] = mapped_column(Integer, default=0)
+    fixtures_refreshed: Mapped[int] = mapped_column(Integer, default=0)
+    calls: Mapped[int] = mapped_column(Integer, default=0)
+    stopped: Mapped[str | None] = mapped_column(String, nullable=True)
+    error: Mapped[str | None] = mapped_column(String, nullable=True)

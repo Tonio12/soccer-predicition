@@ -360,3 +360,4 @@ class HealthOut(BaseModel):
     predictionCount: int
     modelVersion: str
     warmup: str = "idle"
+    odds: dict | None = None

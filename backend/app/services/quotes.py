@@ -12,7 +12,13 @@ from app.services.evidence import now_utc, utc
 from app.services.market_specs import parse_market
 
 
-def latest_batches(db, match_id, as_of=None, max_age_minutes=None):
+def latest_batches(db, match_id, as_of=None, max_age_minutes=None, by_capture=False):
+    """Newest complete quote batch per book.
+
+    `by_capture` measures age from when we fetched the price. The default also demands
+    that the bookmaker itself changed the price recently, which hides stable prices on
+    far-off fixtures although we re-read them minutes ago.
+    """
     as_of = utc(as_of or now_utc())
     max_age = (
         max_age_minutes
@@ -64,7 +70,8 @@ def latest_batches(db, match_id, as_of=None, max_age_minutes=None):
     for quote, provenance in rows:
         key = (quote.book, quote.market)
         if utc(provenance.source_updated_at) > as_of or (
-            max_age > 0
+            not by_capture
+            and max_age > 0
             and utc(provenance.source_updated_at) < as_of - timedelta(minutes=max_age)
         ):
             invalid.add(key)

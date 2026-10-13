@@ -67,11 +67,31 @@ def test_leg_needs_value_at_the_calibrated_lower_bound(db, monkeypatch):
     assert _match_ranked_picks(db, match) == []
 
 
+def _age_capture(db, minutes):
+    from datetime import timedelta
+
+    from app.models import OddsSnapshot
+
+    for row in db.query(OddsSnapshot):
+        row.captured_at = now_utc() - timedelta(minutes=minutes)
+    db.commit()
+
+
+def test_price_age_counts_from_our_capture_not_the_bookmakers_last_change(db, monkeypatch):
+    match = fixture(db, "stable-price")
+    prices(db, match, age=48 * 60)  # the bookmaker last changed this price two days ago
+    forecast(db, match)
+    db.commit()
+    monkeypatch.setattr(settings, "odds_max_age_minutes", 0)
+    assert len(_match_ranked_picks(db, match)) == 1  # but we re-read it just now
+
+
 def test_leg_needs_odds_newer_than_the_campaign_age(db, monkeypatch):
     match = fixture(db, "old-price")
     prices(db, match, age=7 * 60)
     forecast(db, match)
     db.commit()
+    _age_capture(db, 7 * 60)
     monkeypatch.setattr(settings, "odds_max_age_minutes", 0)
     assert _match_ranked_picks(db, match) == []
     monkeypatch.setattr(settings, "campaign_odds_max_age_minutes", 8 * 60)

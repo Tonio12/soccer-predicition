@@ -116,6 +116,9 @@ def test_stale_prices_are_named_as_the_reason(db):
         prices(db, match, age=900)
         forecast(db, match)
     db.commit()
+    from test_campaign_rules import _age_capture
+
+    _age_capture(db, 900)
     result = preview_campaign(db, 2.0, 1, "UTC")
     assert not result["feasible"]
     assert "bookmaker price newer than 6 hours" in result["message"]

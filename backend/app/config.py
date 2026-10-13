@@ -140,6 +140,14 @@ class Settings(BaseSettings):
     # joint-probability discount per extra leg for shared model error.
     campaign_require_validated: bool = True
     campaign_odds_max_age_minutes: int = 360
+    # Scheduled bookmaker price refresh (services/odds_refresher.py).
+    odds_refresh_enabled: bool = True
+    odds_refresh_minutes: int = 15
+    odds_horizon_hours: int = 72
+    odds_max_fixtures_per_cycle: int = 60
+    # Health reports "stale" when the newest price is older than this and matches are
+    # scheduled in the next 24 hours.
+    odds_stale_minutes: int = 180
     # Judgement default used when the backtest has too few same-day pairs to estimate.
     campaign_leg_correlation_discount: float = 0.95
     # Promotion always needs held-out evidence against the baseline. The bookmaker

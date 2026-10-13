@@ -14,6 +14,7 @@ from app.services import warmup
 from app.services.seed import seed_if_empty
 
 import app.models  # noqa: F401  ensure metadata is loaded
+from app.services.odds_refresher import odds_health
 
 
 @asynccontextmanager
@@ -29,6 +30,9 @@ async def lifespan(_: FastAPI):
     # Provider ingestion continues on a worker thread so stored fixtures,
     # campaigns and prices are served within a second of start-up.
     warmup.start(SessionLocal)
+    from app.services import odds_refresher
+
+    odds_refresher.start(SessionLocal)
     yield
 
 
@@ -59,6 +63,7 @@ def health():
             predictionCount=db.query(Prediction).count(),
             modelVersion=settings.model_version,
             warmup=warmup.phase(),
+            odds=odds_health(db),
         )
     except Exception:
         return HealthOut(

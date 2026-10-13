@@ -192,6 +192,9 @@ export type CampaignPreview = {
   unvalidatedIncluded: boolean;
   note: string;
   correlationDiscountBasis: string;
+  pricesNewestAt?: string | null;
+  pricesNewestAgeMinutes?: number | null;
+  pricesStale?: boolean;
   slips: Array<{
     day: string;
     book: string;
