@@ -1,0 +1,110 @@
+"""Free-form campaign builder: targets, allowed markets, leagues, pins, preview."""
+
+import math
+
+import pytest
+from pydantic import ValidationError
+
+from app.models import Campaign, Competition, Match
+from app.schemas import CampaignCreateIn
+from app.services.campaigns import BuildRules, create_campaign, preview_campaign
+from test_campaign_rules import _unvalidated
+from test_model_engine import fixture, forecast, prices
+
+
+def two_matches(db):
+    for mid in ("ba", "bb"):
+        match = fixture(db, mid)
+        prices(db, match)
+        forecast(db, match)
+    db.commit()
+
+
+def test_any_target_in_range_is_accepted_and_out_of_range_rejected():
+    assert CampaignCreateIn(targetOdds=2.37, days=9).targetOdds == 2.37
+    assert CampaignCreateIn(targetOdds=50, days=30)
+    for bad in (1.1, 50.5):
+        with pytest.raises(ValidationError):
+            CampaignCreateIn(targetOdds=bad, days=3)
+    with pytest.raises(ValidationError):
+        CampaignCreateIn(targetOdds=2, days=31)
+    with pytest.raises(ValidationError):
+        CampaignCreateIn(targetOdds=2, days=3, allowedMarkets=["lottery"])
+
+
+def test_preview_shows_every_leg_and_the_product_of_distinct_matches(db):
+    two_matches(db)
+    result = preview_campaign(db, 2.0, 1, "UTC")
+    assert result["feasible"]
+    assert result["daysPreviewed"] >= 1
+    assert result["message"] is None
+    slip = result["slips"][0]
+    assert len({leg["matchId"] for leg in slip["legs"]}) == len(slip["legs"]) == 2
+    assert slip["combinedOdds"] == pytest.approx(math.prod(l["odds"] for l in slip["legs"]), rel=1e-3)
+    assert all(l["validated"] and l["valuePasses"] for l in slip["legs"])
+    assert 0 < slip["jointProbability"] < 1
+
+
+def test_preview_legs_multiply_to_the_combined_odds_with_no_leg_dropped(db):
+    two_matches(db)
+    from app.services import campaigns
+
+    picked = campaigns._pick_legs(db, "UTC", campaigns.first_fillable_day(db, "UTC", 2.0), 2.0)
+    assert len({p.match.id for p in picked}) == len(picked) == 2
+    assert math.prod(p.odds for p in picked) == pytest.approx(2.0, rel=0.01)
+
+
+def test_preview_stores_nothing(db):
+    two_matches(db)
+    preview_campaign(db, 2.0, 3, "UTC")
+    assert db.query(Campaign).count() == 0
+
+
+def test_excluded_markets_never_fill_a_slip(db):
+    two_matches(db)
+    result = preview_campaign(db, 2.0, 1, "UTC", BuildRules(markets=("btts",)))
+    assert not result["feasible"]
+    assert "chosen markets" in result["message"]
+
+
+def test_excluded_leagues_never_fill_a_slip(db):
+    two_matches(db)
+    db.add(Competition(id="other", name="Other", provider="football-data"))
+    db.commit()
+    result = preview_campaign(db, 2.0, 1, "UTC", BuildRules(competitions=("other",)))
+    assert not result["feasible"]
+    assert "chosen leagues" in result["message"]
+
+
+def test_pinned_matches_restrict_the_pool_and_explain_when_the_target_is_out_of_reach(db):
+    two_matches(db)
+    result = preview_campaign(db, 2.0, 1, "UTC", BuildRules(pinned_matches=("ba",)))
+    assert not result["feasible"]
+    assert result["message"]
+
+
+def test_unvalidated_markets_need_an_explicit_toggle_and_are_labelled(db):
+    for mid in ("ua", "ub"):
+        match = fixture(db, mid)
+        prices(db, match)
+        _unvalidated(db, match)
+    db.commit()
+    assert not preview_campaign(db, 2.0, 1, "UTC")["feasible"]
+    result = preview_campaign(db, 2.0, 1, "UTC", BuildRules(include_unvalidated=True))
+    assert result["feasible"] and result["unvalidatedIncluded"]
+
+
+def test_created_campaign_remembers_its_rules(db):
+    two_matches(db)
+    rules = BuildRules(markets=("1x2",), competitions=("league",))
+    campaign = create_campaign(db, 2.0, 2, "UTC", rules)
+    stored = db.get(Campaign, campaign.id)
+    assert BuildRules.from_json(stored.rules) == rules
+    assert len(stored.legs) == 2
+
+
+def test_default_rules_keep_earlier_behaviour(db):
+    two_matches(db)
+    campaign = create_campaign(db, 2.0, 1, "UTC")
+    assert len(db.get(Campaign, campaign.id).legs) == 2
+    assert BuildRules.from_json(db.get(Campaign, campaign.id).rules) == BuildRules()

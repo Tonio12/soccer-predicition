@@ -27,6 +27,7 @@ def initialize_schema(engine):
             ("time_zone", "VARCHAR"),
             ("target_odds", "FLOAT"),
             ("day_count", "INTEGER"),
+            ("rules", "JSONB"),
         ):
             connection.execute(
                 text(f"ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS {column} {kind}")

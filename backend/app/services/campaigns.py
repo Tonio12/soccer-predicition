@@ -60,6 +60,7 @@ class SlipPick:
     lower_p: float | None = None
     forecast_id: int | None = None
     quote_id: int | None = None
+    validated: bool = True
 
     @property
     def ev(self) -> float:
@@ -76,6 +77,54 @@ class SlipPick:
         if self.market.startswith("corners"):
             return "corners"
         return self.market.split("_", 1)[0]
+
+
+FAMILIES = ("1x2", "btts", "goals", "corners", "shots")
+# Corners and shots have too little stored history to validate; they only enter a slip
+# when the user explicitly includes unvalidated markets.
+THIN_FAMILIES = ("corners", "shots")
+MIN_TARGET = 1.2
+MAX_TARGET = 50.0
+MAX_DAYS = 30
+
+
+@dataclass(frozen=True)
+class BuildRules:
+    """What a user allows a campaign to be built from. Empty tuples mean no restriction."""
+
+    markets: tuple[str, ...] = ()
+    competitions: tuple[str, ...] = ()
+    pinned_matches: tuple[str, ...] = ()
+    include_unvalidated: bool = False
+
+    def to_json(self) -> dict:
+        return {
+            "markets": list(self.markets),
+            "competitions": list(self.competitions),
+            "pinned": list(self.pinned_matches),
+            "includeUnvalidated": self.include_unvalidated,
+        }
+
+    @staticmethod
+    def from_json(value) -> "BuildRules":
+        value = value or {}
+        return BuildRules(
+            markets=tuple(value.get("markets") or ()),
+            competitions=tuple(value.get("competitions") or ()),
+            pinned_matches=tuple(value.get("pinned") or ()),
+            include_unvalidated=bool(value.get("includeUnvalidated", False)),
+        )
+
+    def allows_family(self, family: str) -> bool:
+        if self.markets:
+            return family in self.markets
+        # No explicit choice: keep the long-standing default of validated markets only.
+        return True
+
+    def allows_match(self, match: Match) -> bool:
+        if self.pinned_matches and match.id not in self.pinned_matches:
+            return False
+        return not self.competitions or match.competition_id in self.competitions
 
 
 def _zone(name: str) -> ZoneInfo:
@@ -134,8 +183,9 @@ def _selection_label(match: Match, market: str, selection: str) -> str:
 
 
 def _match_ranked_picks(
-    db: Session, match: Match, limit: int | None = None
+    db: Session, match: Match, limit: int | None = None, rules: BuildRules | None = None
 ) -> list[SlipPick]:
+    rules = rules or BuildRules()
     at = now_utc()
     # A campaign leg needs a recent price; displayed odds may stay non-expiring.
     batches = latest_batches(
@@ -146,9 +196,17 @@ def _match_ranked_picks(
         forecast = latest_forecast(db, match.id, market, at)
         if not forecast:
             continue
-        if settings.campaign_require_validated and not forecast.evidence.get(
-            "validated", False
+        probe = SlipPick(match, market, "", book, 0.0, 0.0)
+        if not rules.allows_family(probe.family):
+            continue
+        validated = bool(forecast.evidence.get("validated", False))
+        if (
+            settings.campaign_require_validated
+            and not validated
+            and not rules.include_unvalidated
         ):
+            continue
+        if probe.family in THIN_FAMILIES and not rules.include_unvalidated:
             continue
         for selection, quote in quotes.items():
             if not MIN_ODDS <= quote.odds <= MAX_ODDS:
@@ -172,6 +230,7 @@ def _match_ranked_picks(
                     lower_p=forecast.lower[selection],
                     forecast_id=forecast.id,
                     quote_id=quote.id,
+                    validated=validated,
                 )
             )
     # Retain alternatives for EACH bookmaker, never construct a mixed-book slip.
@@ -462,14 +521,16 @@ def first_open_day(db: Session, time_zone: str) -> str:
     return _tomorrow_key(time_zone)
 
 
-def first_fillable_day(db: Session, time_zone: str, target: float) -> str:
+def first_fillable_day(
+    db: Session, time_zone: str, target: float, rules: BuildRules | None = None
+) -> str:
     """Anchor day 1 on the first unlocked date that can actually publish a slip."""
     start = first_open_day(db, time_zone)
     for offset in range(0, 3):
         day = _shift_day(start, offset)
         if not _day_unlocked(db, time_zone, day):
             break
-        if _pick_legs(db, time_zone, day, target):
+        if _pick_legs(db, time_zone, day, target, rules):
             return day
     return start
 
@@ -479,10 +540,19 @@ def _day_unlocked(db: Session, time_zone: str, day: str) -> bool:
     return day <= _tomorrow_key(time_zone)
 
 
-def _pick_legs(db: Session, time_zone: str, day: str, target: float) -> list[SlipPick]:
+def _pick_legs(
+    db: Session,
+    time_zone: str,
+    day: str,
+    target: float,
+    rules: BuildRules | None = None,
+) -> list[SlipPick]:
+    rules = rules or BuildRules()
     groups: list[list[SlipPick]] = []
     for match in _scheduled_on_date(db, time_zone, day):
-        ranked = _match_ranked_picks(db, match)
+        if not rules.allows_match(match):
+            continue
+        ranked = _match_ranked_picks(db, match, rules=rules)
         if ranked:
             groups.append(ranked)
     return _choose_slip(groups, target)
@@ -608,9 +678,10 @@ def advance_campaign(db: Session, campaign: Campaign, time_zone: str) -> Campaig
     zone = campaign.time_zone or time_zone
     campaign.time_zone = zone
     target = campaign.target_odds or TARGET_ODDS
+    rules = BuildRules.from_json(campaign.rules)
     # Fresh campaigns (no published legs yet) start on the first day that can fill.
     if not campaign.legs:
-        campaign.start_date = first_fillable_day(db, zone, target)
+        campaign.start_date = first_fillable_day(db, zone, target, rules)
     start = campaign.start_date or first_open_day(db, zone)
     campaign.start_date = start
     # Heal campaigns that skipped an empty day 1 and published day 2+ first.
@@ -637,7 +708,7 @@ def advance_campaign(db: Session, campaign: Campaign, time_zone: str) -> Campaig
         existing = [leg for leg in campaign.legs if leg.day_index == day_index]
         if existing:
             continue
-        picked = _pick_legs(db, zone, day, target)
+        picked = _pick_legs(db, zone, day, target, rules)
         if picked:
             _write_day_legs(db, campaign.id, day_index, picked)
             db.expire(campaign, ["legs"])
@@ -656,14 +727,19 @@ def advance_campaign(db: Session, campaign: Campaign, time_zone: str) -> Campaig
 
 
 def create_campaign(
-    db: Session, target_odds: float, days: int, time_zone: str
+    db: Session,
+    target_odds: float,
+    days: int,
+    time_zone: str,
+    rules: BuildRules | None = None,
 ) -> Campaign:
-    target = round(max(1.2, min(target_odds, 10.0)), 2)
-    length = max(1, min(int(days), 14))
+    rules = rules or BuildRules()
+    target = round(max(MIN_TARGET, min(target_odds, MAX_TARGET)), 2)
+    length = max(1, min(int(days), MAX_DAYS))
     if len(list_active_campaigns(db)) >= MAX_LIVE_CAMPAIGNS:
         raise ValueError(f"at most {MAX_LIVE_CAMPAIGNS} live campaigns at once")
     template = ensure_user_template(db, length, target)
-    start = first_fillable_day(db, time_zone, target)
+    start = first_fillable_day(db, time_zone, target, rules)
     campaign = Campaign(
         id=f"campaign-{uuid4().hex[:12]}",
         template_id=template.id,
@@ -673,6 +749,7 @@ def create_campaign(
         time_zone=time_zone,
         target_odds=target,
         day_count=length,
+        rules=rules.to_json(),
     )
     db.add(campaign)
     db.commit()
@@ -682,6 +759,122 @@ def create_campaign(
 
     book_campaign_slips_isolated(campaign.id)
     return _load_campaign(db, campaign.id)
+
+
+def _leg_preview(pick: SlipPick) -> dict:
+    lower = pick.lower_p
+    return {
+        "matchId": pick.match.id,
+        "label": _selection_label(pick.match, pick.market, pick.selection),
+        "market": pick.market,
+        "family": pick.family,
+        "selection": pick.selection,
+        "book": pick.book,
+        "odds": pick.odds,
+        "probability": pick.model_p,
+        "probabilityLower": lower,
+        "validated": pick.validated,
+        # Every published leg already passed the value screen; kept explicit for the UI.
+        "valuePasses": lower is None or lower * pick.odds >= 1 + settings.selection_min_ev,
+    }
+
+
+def _unreachable_message(
+    db: Session, time_zone: str, day: str, target: float, rules: BuildRules
+) -> str:
+    """Say why no slip exists for these choices; never relax the rules to find one."""
+    matches = [m for m in _scheduled_on_date(db, time_zone, day) if rules.allows_match(m)]
+    if not matches:
+        if rules.pinned_matches:
+            return "None of your pinned matches are scheduled on this day."
+        if rules.competitions:
+            return "None of your chosen leagues have scheduled matches on this day."
+        return "No scheduled matches on this day."
+    ranked = [_match_ranked_picks(db, m, rules=rules) for m in matches]
+    ranked = [r for r in ranked if r]
+    if not ranked:
+        thin = [f for f in rules.markets if f in THIN_FAMILIES]
+        hint = (
+            " Corners and shots are unvalidated; turn on the unvalidated toggle to include them."
+            if thin and not rules.include_unvalidated
+            else ""
+        )
+        return (
+            "None of the chosen markets pass the rules for these matches "
+            "(model probability at least 70%, a price no older than "
+            f"{settings.campaign_odds_max_age_minutes // 60} hours, and value after the "
+            f"lower bound).{hint}"
+        )
+    best = 0.0
+    for book in {p.book for group in ranked for p in group}:
+        tops = sorted(
+            (
+                max(p.odds for p in group if p.book == book)
+                for group in ranked
+                if any(p.book == book for p in group)
+            ),
+            reverse=True,
+        )[: leg_limit(target)]
+        if len(tops) >= 2:
+            best = max(best, prod(tops))
+    if best and best < target:
+        return (
+            f"From your choices the highest combined odds reachable is about {best:.2f}, "
+            f"below your target of {target:.2f}. Add markets or leagues, or lower the target."
+        )
+    return (
+        f"No combination of distinct matches from your choices lands between {target:.2f} "
+        f"and {target * 1.10:.2f}. Try a nearby target or allow more markets."
+    )
+
+
+def preview_campaign(
+    db: Session,
+    target_odds: float,
+    days: int,
+    time_zone: str,
+    rules: BuildRules | None = None,
+) -> dict:
+    """What a campaign with these choices would publish now. Nothing is stored."""
+    rules = rules or BuildRules()
+    target = round(max(MIN_TARGET, min(target_odds, MAX_TARGET)), 2)
+    length = max(1, min(int(days), MAX_DAYS))
+    start = first_fillable_day(db, time_zone, target, rules)
+    out_days = []
+    message = None
+    for offset in range(min(length, 7)):
+        day = _shift_day(start, offset)
+        if not _day_unlocked(db, time_zone, day):
+            break
+        picked = _pick_legs(db, time_zone, day, target, rules)
+        if picked:
+            out_days.append(
+                {
+                    "day": day,
+                    "legs": [_leg_preview(p) for p in picked],
+                    "combinedOdds": round(_product(picked), 3),
+                    "jointProbability": _joint_p(picked),
+                    "book": picked[0].book,
+                }
+            )
+        elif offset == 0:
+            message = _unreachable_message(db, time_zone, day, target, rules)
+    return {
+        "feasible": bool(out_days),
+        "slips": out_days,
+        "message": message if not out_days else None,
+        "targetOdds": target,
+        "days": length,
+        "daysPreviewed": len(out_days),
+        "unvalidatedIncluded": any(not leg["validated"] for d in out_days for leg in d["legs"]),
+        "note": (
+            "Later days open as their dates approach, from the prices then. "
+            "Combined odds are the product of legs from distinct matches; "
+            "the joint probability is discounted for shared model error."
+        ),
+        "rules": rules.to_json(),
+        "correlationDiscountBasis": leg_correlation_discount()[1],
+    }
 
 
 def stop_campaign(db: Session, campaign_id: str) -> Campaign | None:

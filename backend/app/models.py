@@ -186,6 +186,10 @@ class Campaign(Base):
     time_zone: Mapped[str | None] = mapped_column(String, nullable=True)
     target_odds: Mapped[float | None] = mapped_column(Float, nullable=True)
     day_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # What the user allowed this campaign to be built from; null means defaults.
+    rules: Mapped[dict | None] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"), nullable=True
+    )
 
     template: Mapped[CampaignTemplate] = relationship()
     legs: Mapped[list["CampaignLeg"]] = relationship(back_populates="campaign")

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class TeamRef(BaseModel):
@@ -298,10 +298,26 @@ class CampaignDayOut(BaseModel):
     legs: list[CampaignLegOut] = Field(default_factory=list)
 
 
+CAMPAIGN_FAMILIES = ("1x2", "btts", "goals", "corners", "shots")
+
+
 class CampaignCreateIn(BaseModel):
-    targetOdds: float = Field(ge=1.2, le=10)
-    days: int = Field(ge=1, le=14)
+    targetOdds: float = Field(ge=1.2, le=50)
+    days: int = Field(ge=1, le=30)
     timeZone: str = "UTC"
+    # Everything below is optional; leaving it out keeps the earlier behaviour.
+    allowedMarkets: list[str] | None = None
+    allowedCompetitions: list[str] | None = None
+    pinnedMatchIds: list[str] | None = None
+    includeUnvalidated: bool = False
+
+    @field_validator("allowedMarkets")
+    @classmethod
+    def known_markets(cls, value):
+        unknown = sorted(set(value or []) - set(CAMPAIGN_FAMILIES))
+        if unknown:
+            raise ValueError(f"unknown markets: {', '.join(unknown)}")
+        return value
 
 
 class CampaignOut(BaseModel):

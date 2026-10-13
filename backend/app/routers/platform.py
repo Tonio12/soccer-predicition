@@ -4,9 +4,11 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.schemas import BookingCodeOut, CampaignCreateIn, CampaignOut, PlanOut
 from app.services.campaigns import (
+    BuildRules,
     create_campaign,
     delete_campaign,
     list_campaigns,
+    preview_campaign,
     restore_campaign,
     serialize_campaign,
     stop_campaign,
@@ -45,6 +47,23 @@ def get_sportybet_code(
     return out
 
 
+def rules_from_body(body: CampaignCreateIn) -> BuildRules:
+    return BuildRules(
+        markets=tuple(body.allowedMarkets or ()),
+        competitions=tuple(body.allowedCompetitions or ()),
+        pinned_matches=tuple(body.pinnedMatchIds or ()),
+        include_unvalidated=body.includeUnvalidated,
+    )
+
+
+@router.post("/campaigns/preview")
+def post_campaign_preview(body: CampaignCreateIn, db: Session = Depends(get_db)):
+    """Dry run of the builder with the user's choices. Stores nothing and spends no calls."""
+    return preview_campaign(
+        db, body.targetOdds, body.days, body.timeZone, rules_from_body(body)
+    )
+
+
 @router.post("/campaigns", response_model=CampaignOut)
 def post_campaign(body: CampaignCreateIn, db: Session = Depends(get_db)):
     from app.services.ingest import refresh_live_snapshot
@@ -53,7 +72,9 @@ def post_campaign(body: CampaignCreateIn, db: Session = Depends(get_db)):
     refresh_live_snapshot(db)
     refresh_upcoming_predictions(db, force=True)
     try:
-        campaign = create_campaign(db, body.targetOdds, body.days, body.timeZone)
+        campaign = create_campaign(
+            db, body.targetOdds, body.days, body.timeZone, rules_from_body(body)
+        )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return serialize_campaign(db, campaign, body.timeZone)
