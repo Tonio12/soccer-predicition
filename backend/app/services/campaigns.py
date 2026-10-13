@@ -793,17 +793,32 @@ def _unreachable_message(
     ranked = [_match_ranked_picks(db, m, rules=rules) for m in matches]
     ranked = [r for r in ranked if r]
     if not ranked:
+        at = now_utc()
+        hours = settings.campaign_odds_max_age_minutes // 60
+        priced = [
+            m
+            for m in matches
+            if latest_batches(db, m.id, at, max_age_minutes=settings.campaign_odds_max_age_minutes)
+        ]
+        if not priced:
+            return (
+                f"None of the {len(matches)} matches on this day has a bookmaker price newer "
+                f"than {hours} hours. Prices refresh when the app updates; try again later."
+            )
         thin = [f for f in rules.markets if f in THIN_FAMILIES]
         hint = (
-            " Corners and shots are unvalidated; turn on the unvalidated toggle to include them."
+            ' Corners and shots are early estimates; turn on "Include early estimates" to use them.'
             if thin and not rules.include_unvalidated
             else ""
         )
+        tested = (
+            " Only markets tested on past results are used unless you include early estimates."
+            if not rules.include_unvalidated
+            else ""
+        )
         return (
-            "None of the chosen markets pass the rules for these matches "
-            "(model probability at least 70%, a price no older than "
-            f"{settings.campaign_odds_max_age_minutes // 60} hours, and value after the "
-            f"lower bound).{hint}"
+            f"{len(priced)} matches have fresh prices, but none of your choices clear the bar "
+            "(a model chance of at least 70% and good value at the price)." + tested + hint
         )
     best = 0.0
     for book in {p.book for group in ranked for p in group}:

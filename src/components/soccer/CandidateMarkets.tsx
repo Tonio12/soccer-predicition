@@ -2,6 +2,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { GlassCard } from '@/src/components/glass/GlassCard';
 import { StatusChip } from '@/src/components/glass/StatusChip';
+import { COPY } from '@/src/lib/campaignBuilder';
 import { PlanGate } from '@/src/components/soccer/PlanGate';
 import { Text } from '@/src/components/ui/Text';
 import { space } from '@/src/theme/tokens';
@@ -13,9 +14,9 @@ type CandidateMarketsProps = {
 };
 
 const VALUE_CHIP: Record<string, { label: string; tone: 'good' | 'warn' | 'neutral' }> = {
-  published: { label: 'Value passes', tone: 'good' },
+  published: { label: COPY.valuePasses, tone: 'good' },
   priced: { label: 'Priced, not selected', tone: 'neutral' },
-  withheld: { label: 'Value does not pass', tone: 'warn' },
+  withheld: { label: COPY.valueFails, tone: 'warn' },
   unpriced: { label: 'No price', tone: 'neutral' },
 };
 
@@ -43,7 +44,7 @@ export function CandidateMarkets({ candidates, isPro }: CandidateMarketsProps) {
             <Text variant="body">{item.label}</Text>
             <View style={styles.chips}>
               <StatusChip
-                label={item.validated ? 'Validated' : 'Unvalidated'}
+                label={item.validated ? COPY.tested : `${COPY.early}: ${COPY.earlyHint}`}
                 tone={item.validated ? 'good' : 'warn'}
               />
               <StatusChip
@@ -51,7 +52,7 @@ export function CandidateMarkets({ candidates, isPro }: CandidateMarketsProps) {
                 tone={VALUE_CHIP[item.status]?.tone ?? 'neutral'}
               />
               {THIN_FAMILIES.has(item.family) ? (
-                <StatusChip label="Not predictive: little data" tone="warn" />
+                <StatusChip label="Too little past data to rely on" tone="warn" />
               ) : null}
             </View>
             {item.quotedOdds != null && item.book ? (

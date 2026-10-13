@@ -64,7 +64,7 @@ def test_excluded_markets_never_fill_a_slip(db):
     two_matches(db)
     result = preview_campaign(db, 2.0, 1, "UTC", BuildRules(markets=("btts",)))
     assert not result["feasible"]
-    assert "chosen markets" in result["message"]
+    assert "none of your choices" in result["message"]
 
 
 def test_excluded_leagues_never_fill_a_slip(db):
@@ -108,3 +108,20 @@ def test_default_rules_keep_earlier_behaviour(db):
     campaign = create_campaign(db, 2.0, 1, "UTC")
     assert len(db.get(Campaign, campaign.id).legs) == 2
     assert BuildRules.from_json(db.get(Campaign, campaign.id).rules) == BuildRules()
+
+
+def test_stale_prices_are_named_as_the_reason(db):
+    for mid in ("sa", "sb"):
+        match = fixture(db, mid)
+        prices(db, match, age=900)
+        forecast(db, match)
+    db.commit()
+    result = preview_campaign(db, 2.0, 1, "UTC")
+    assert not result["feasible"]
+    assert "bookmaker price newer than 6 hours" in result["message"]
+
+
+def test_copy_uses_plain_words_not_validation_jargon(db):
+    two_matches(db)
+    text = preview_campaign(db, 2.0, 1, "UTC", BuildRules(markets=("btts",)))["message"]
+    assert "validated" not in text.lower()

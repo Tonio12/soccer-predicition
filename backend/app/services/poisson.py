@@ -491,12 +491,12 @@ def _projection(forecast):
             },
             {
                 "label": "Model status",
-                "explanation": "Chronologically validated model."
+                "explanation": "Tested on past results."
                 if e["validated"]
                 else (
-                    "Multi-stat model; evaluated on reconstructed history, not prospectively validated."
+                    "Early estimate: checked only against rebuilt past data, not yet on live results."
                     if e.get("evaluation_mode") == "reconstructed_4h_lag"
-                    else "Baseline from this fixture's recent team sample. Not a historical accuracy claim."
+                    else "Early estimate from the teams' recent matches. Not enough past results to trust yet."
                 ),
             },
             {

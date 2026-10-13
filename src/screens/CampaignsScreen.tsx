@@ -11,7 +11,6 @@ import { EmptyState } from '@/src/components/ui/EmptyState';
 import { Icon } from '@/src/components/ui/Icon';
 import { Screen } from '@/src/components/ui/Screen';
 import { SegmentedTabs } from '@/src/components/ui/SegmentedTabs';
-import { Sheet } from '@/src/components/ui/Sheet';
 import { CampaignCardSkeleton } from '@/src/components/ui/Skeleton';
 import { SwipeToRemove } from '@/src/components/ui/SwipeToRemove';
 import { Text } from '@/src/components/ui/Text';
@@ -207,18 +206,17 @@ export default function CampaignsScreen() {
               body="Stopped campaigns stay here so you can open past days. Restore from the campaign page. Swipe a campaign left to delete it."
             />
           )}
-          <Sheet visible={composerOpen} title="New campaign" onClose={() => setComposerOpen(false)}>
-            <CampaignComposer
-              timeZone={timeZone}
-              plain
-              onCreated={() => {
-                refreshAll();
-                setComposerOpen(false);
-                setTab('active');
-                showToast('Campaign started', { tone: 'success' });
-              }}
-            />
-          </Sheet>
+          <CampaignComposer
+            visible={composerOpen}
+            onClose={() => setComposerOpen(false)}
+            timeZone={timeZone}
+            onCreated={() => {
+              refreshAll();
+              setComposerOpen(false);
+              setTab('active');
+              showToast('Campaign started', { tone: 'success' });
+            }}
+          />
         </View>
       )}
     </Screen>

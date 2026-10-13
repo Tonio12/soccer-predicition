@@ -256,7 +256,7 @@ function DayBlock({
       )}
       {day?.legs.some((leg) => leg.validated === false) ? (
         <Text variant="bodySmall" tone="secondary">
-          Includes baseline predictions. Historical performance has not yet been validated.
+          Includes early estimates: not enough past results to trust them yet.
         </Text>
       ) : null}
       <Text variant="caption" tone="muted">

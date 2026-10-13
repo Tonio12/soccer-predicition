@@ -4,6 +4,18 @@ export const MIN_TARGET = 1.2;
 export const MAX_TARGET = 50;
 export const MIN_DAYS = 1;
 export const MAX_DAYS = 30;
+/** Plain-language labels; the API still calls these validated / unvalidated. */
+export const COPY = {
+  tested: 'Tested on past results',
+  early: 'Early estimate',
+  earlyHint: 'Not enough past results to trust yet',
+  toggleLabel: 'Include early estimates (corners, shots)',
+  toggleHint:
+    "These markets don't have enough past results to test properly, so their probabilities are rough. Off by default.",
+  valuePasses: 'Good value at this price',
+  valueFails: 'Not good value at this price',
+} as const;
+
 export const QUICK_TARGETS = [1.5, 1.8, 2, 2.5, 3, 5, 10];
 
 export type MarketFamily = '1x2' | 'goals' | 'btts' | 'corners' | 'shots';
@@ -74,4 +86,17 @@ export function buildRequest(choices: BuilderChoices): CampaignRequest {
 /** Whether the chosen markets include one the model cannot validate yet. */
 export function usesThinMarket(markets: MarketFamily[]): boolean {
   return markets.some((id) => MARKET_FAMILIES.find((family) => family.id === id)?.thin);
+}
+
+/** One line saying why Start is off, or null when it is on. */
+export function startBlockReason(
+  targetError: string | null,
+  markets: MarketFamily[],
+  includeEarly: boolean,
+): string | null {
+  if (targetError) return targetError;
+  if (markets.length > 0 && markets.every((id) => MARKET_FAMILIES.find((f) => f.id === id)?.thin) && !includeEarly) {
+    return `Corners and shots are early estimates. Turn on "${COPY.toggleLabel}" or pick another market.`;
+  }
+  return null;
 }

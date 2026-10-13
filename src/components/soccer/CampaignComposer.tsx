@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Switch, View } from 'react-native';
 
 import { createCampaign, previewCampaign, type CampaignPreview } from '@/src/api/client';
@@ -8,11 +8,14 @@ import { Button } from '@/src/components/ui/Button';
 import { FilterChip } from '@/src/components/ui/FilterChip';
 import { Icon } from '@/src/components/ui/Icon';
 import { Input } from '@/src/components/ui/Input';
+import { Sheet } from '@/src/components/ui/Sheet';
 import { Text } from '@/src/components/ui/Text';
 import { useToast } from '@/src/components/ui/Toast';
+import { COMPETITIONS } from '@/src/data/demo';
 import {
   buildRequest,
   clampDays,
+  COPY,
   MARKET_FAMILIES,
   MAX_DAYS,
   MAX_TARGET,
@@ -20,7 +23,7 @@ import {
   MIN_TARGET,
   parseTarget,
   QUICK_TARGETS,
-  usesThinMarket,
+  startBlockReason,
   type MarketFamily,
 } from '@/src/lib/campaignBuilder';
 import { formatTime } from '@/src/lib/datetime';
@@ -29,8 +32,9 @@ import { color, glass, layout, radius, space } from '@/src/theme/tokens';
 import type { Campaign } from '@/src/types/football';
 
 type CampaignComposerProps = {
+  visible: boolean;
+  onClose: () => void;
   timeZone: string;
-  plain?: boolean;
   onCreated: (campaign: Campaign) => void;
 };
 
@@ -40,19 +44,30 @@ function toggle<T>(list: T[], value: T): T[] {
   return list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
 }
 
-export function CampaignComposer({ timeZone, plain = false, onCreated }: CampaignComposerProps) {
+type PreviewState =
+  | { kind: 'idle' }
+  | { kind: 'loading' }
+  | { kind: 'failed' }
+  | { kind: 'ready'; preview: CampaignPreview };
+
+/**
+ * New-campaign builder as one scrolling sheet: target, days, markets, leagues, optional
+ * matches, preview. The Start button is pinned under the scroll area. Markets and leagues
+ * render at once from static lists; only the preview and the match pins wait for data.
+ */
+export function CampaignComposer({ visible, onClose, timeZone, onCreated }: CampaignComposerProps) {
   const { showToast } = useToast();
-  const { bundles } = useCatalog();
+  const { bundles, loading: catalogLoading } = useCatalog();
   const [targetText, setTargetText] = useState('2.00');
   const [days, setDays] = useState(7);
   const [markets, setMarkets] = useState<MarketFamily[]>([]);
   const [competitions, setCompetitions] = useState<string[]>([]);
   const [pinned, setPinned] = useState<string[]>([]);
-  const [includeUnvalidated, setIncludeUnvalidated] = useState(false);
+  const [includeEarly, setIncludeEarly] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [preview, setPreview] = useState<CampaignPreview | null>(null);
-  const [previewing, setPreviewing] = useState(false);
-  const [previewError, setPreviewError] = useState(false);
+  const [state, setState] = useState<PreviewState>({ kind: 'idle' });
+  const [retry, setRetry] = useState(0);
+  const cache = useRef(new Map<string, CampaignPreview>());
 
   const parsed = parseTarget(targetText);
   const upcoming = useMemo(
@@ -65,8 +80,9 @@ export function CampaignComposer({ timeZone, plain = false, onCreated }: Campaig
         .sort((a, b) => a.match.kickoffUtc.localeCompare(b.match.kickoffUtc)),
     [bundles],
   );
+  // Static leagues are always there; anything the catalog adds is merged in.
   const leagues = useMemo(() => {
-    const seen = new Map<string, string>();
+    const seen = new Map<string, string>(COMPETITIONS.map((item) => [item.id, item.name]));
     upcoming.forEach(({ match }) => seen.set(match.competition.id, match.competition.name));
     return [...seen.entries()].map(([id, name]) => ({ id, name }));
   }, [upcoming]);
@@ -76,7 +92,8 @@ export function CampaignComposer({ timeZone, plain = false, onCreated }: Campaig
       const key = `${match.home.name}|${match.away.name}|${match.kickoffUtc}`;
       return (
         list.findIndex(
-          (other) => `${other.match.home.name}|${other.match.away.name}|${other.match.kickoffUtc}` === key,
+          (other) =>
+            `${other.match.home.name}|${other.match.away.name}|${other.match.kickoffUtc}` === key,
         ) === index
       );
     })
@@ -94,189 +111,68 @@ export function CampaignComposer({ timeZone, plain = false, onCreated }: Campaig
             markets,
             competitions,
             pinnedMatchIds: pinned,
-            includeUnvalidated,
+            includeUnvalidated: includeEarly,
           }),
-    [parsed.value, days, timeZone, markets, competitions, pinned, includeUnvalidated],
+    [parsed.value, days, timeZone, markets, competitions, pinned, includeEarly],
   );
+  const blockReason = startBlockReason(parsed.error, markets, includeEarly);
 
-  // Live preview: debounced so typing a target does not fire a request per keystroke.
+  // Live preview: debounced, aborted when choices change, cached per choice set.
   useEffect(() => {
-    if (!request) {
-      setPreview(null);
+    if (!visible || !request || blockReason) {
+      setState({ kind: 'idle' });
+      return undefined;
+    }
+    const key = JSON.stringify(request);
+    const cached = cache.current.get(key);
+    if (cached && retry === 0) {
+      setState({ kind: 'ready', preview: cached });
       return undefined;
     }
     const controller = new AbortController();
+    setState({ kind: 'loading' });
     const timer = setTimeout(() => {
-      setPreviewing(true);
-      setPreviewError(false);
       previewCampaign(request, controller.signal)
         .then((result) => {
-          setPreview(result);
-          setPreviewing(false);
+          cache.current.set(key, result);
+          setState({ kind: 'ready', preview: result });
         })
         .catch(() => {
-          if (controller.signal.aborted) return;
-          setPreviewError(true);
-          setPreviewing(false);
+          if (!controller.signal.aborted) setState({ kind: 'failed' });
         });
-    }, 600);
+    }, 800);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [request]);
+  }, [request, visible, blockReason, retry]);
 
-  const thinWithoutToggle = usesThinMarket(markets) && !includeUnvalidated;
+  const start = () => {
+    if (!request || blockReason || busy) return;
+    setBusy(true);
+    createCampaign(request)
+      .then((campaign) => {
+        onCreated(campaign);
+        setBusy(false);
+      })
+      .catch(() => {
+        showToast("Couldn't start the campaign. Try again.", { tone: 'error' });
+        setBusy(false);
+      });
+  };
 
-  return (
-    <View style={plain ? styles.plain : styles.card}>
-      {plain ? null : <Text variant="h3">New campaign</Text>}
-      <Text variant="bodySmall" tone="secondary">
-        Set your own combined-odds target and length, then choose what the slips may be built from.
-        Combined odds are the product of legs from different matches, and no leg is dropped to hit
-        the target.
-      </Text>
-
-      <Input
-        label="Target combined odds"
-        value={targetText}
-        onChangeText={setTargetText}
-        keyboardType="decimal-pad"
-        placeholder="2.00"
-        accessibilityHint={`Any value from ${MIN_TARGET.toFixed(2)} to ${MAX_TARGET.toFixed(2)}`}
-        error={parsed.error ?? undefined}
-      />
-      <Text variant="caption" tone="muted">
-        Allowed range {MIN_TARGET.toFixed(2)} to {MAX_TARGET.toFixed(2)}. Quick picks are shortcuts,
-        not limits.
-      </Text>
-      <View style={styles.chips}>
-        {QUICK_TARGETS.map((value) => (
-          <FilterChip
-            key={value}
-            label={value.toFixed(2)}
-            selected={parsed.value === value}
-            onPress={() => setTargetText(value.toFixed(2))}
-            accessibilityLabel={`Use target ${value.toFixed(2)}`}
-          />
-        ))}
-      </View>
-
-      <Text variant="label">Days to run</Text>
-      <View style={styles.stepper}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Fewer days"
-          disabled={days <= MIN_DAYS}
-          onPress={() => setDays(clampDays(days - 1))}
-          style={[styles.step, days <= MIN_DAYS && styles.stepOff]}>
-          <Icon name="minus" size={layout.iconNav} color={color.text.primary} />
-        </Pressable>
-        <Text accessibilityLiveRegion="polite" style={styles.stepValue}>
-          {days} {days === 1 ? 'day' : 'days'}
+  const fillsNow = state.kind === 'ready' ? state.preview.feasible : null;
+  const footer = (
+    <>
+      {blockReason ? (
+        <Text variant="caption" tone="warning" accessibilityLiveRegion="polite">
+          {blockReason}
         </Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="More days"
-          disabled={days >= MAX_DAYS}
-          onPress={() => setDays(clampDays(days + 1))}
-          style={[styles.step, days >= MAX_DAYS && styles.stepOff]}>
-          <Icon name="add" size={layout.iconNav} color={color.text.primary} />
-        </Pressable>
-      </View>
-
-      <Text variant="label">Build from: markets</Text>
-      <Text variant="caption" tone="muted">
-        Leave all off to use every validated market.
-      </Text>
-      <View style={styles.chips}>
-        {MARKET_FAMILIES.map((family) => (
-          <FilterChip
-            key={family.id}
-            label={family.thin ? `${family.label} · unvalidated` : family.label}
-            selected={markets.includes(family.id)}
-            onPress={() => setMarkets(toggle(markets, family.id))}
-            accessibilityLabel={`${family.label}${family.thin ? ', unvalidated market' : ''}`}
-          />
-        ))}
-      </View>
-      <View style={styles.switchRow}>
-        <View style={styles.flex}>
-          <Text variant="label">Include unvalidated markets</Text>
-          <Text variant="caption" tone="muted">
-            Off by default. Corners and shots have too little history to be validated, so their
-            probabilities are not evidence of an edge.
-          </Text>
-        </View>
-        <Switch
-          accessibilityLabel="Include unvalidated markets"
-          value={includeUnvalidated}
-          onValueChange={setIncludeUnvalidated}
-          trackColor={{ false: glass.fillStrong, true: color.accent.primary }}
-          thumbColor={color.text.primary}
-        />
-      </View>
-      {thinWithoutToggle ? (
-        <StatusChip label="Corners and shots stay out until the toggle is on" tone="warn" />
+      ) : fillsNow === false ? (
+        <Text variant="caption" tone="secondary">
+          Nothing fits right now. A started campaign fills as matches and fresh prices arrive.
+        </Text>
       ) : null}
-
-      {leagues.length > 0 ? (
-        <>
-          <Text variant="label">Build from: leagues</Text>
-          <View style={styles.chips}>
-            {leagues.map((league) => (
-              <FilterChip
-                key={league.id}
-                label={league.name}
-                selected={competitions.includes(league.id)}
-                onPress={() => setCompetitions(toggle(competitions, league.id))}
-              />
-            ))}
-          </View>
-        </>
-      ) : null}
-
-      {pinnable.length > 0 ? (
-        <>
-          <Text variant="label">Only these matches (optional)</Text>
-          <Text variant="caption" tone="muted">
-            Pin matches to build only from them. If they cannot reach your target you will be told.
-          </Text>
-          <View style={styles.pinList}>
-            {pinnable.map(({ match }) => {
-              const on = pinned.includes(match.id);
-              return (
-                <Pressable
-                  key={match.id}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: on }}
-                  accessibilityLabel={`${match.home.name} versus ${match.away.name}`}
-                  onPress={() => setPinned(toggle(pinned, match.id))}
-                  style={[styles.pin, on && styles.pinOn]}>
-                  <View style={styles.flex}>
-                    <Text variant="bodySmall" numberOfLines={2}>
-                      {match.home.name} v {match.away.name}
-                    </Text>
-                    <Text variant="caption" tone="muted">
-                      {match.competition.name} · {formatTime(match.kickoffUtc, timeZone)}
-                    </Text>
-                  </View>
-                  {on ? <Icon name="check" size={layout.iconControl} color={color.accent.primary} /> : null}
-                </Pressable>
-              );
-            })}
-          </View>
-        </>
-      ) : null}
-
-      <PreviewPanel
-        preview={preview}
-        loading={previewing}
-        failed={previewError}
-        hasTarget={Boolean(request)}
-        target={parsed.value}
-      />
-
       <Button
         label={
           parsed.value == null
@@ -284,58 +180,204 @@ export function CampaignComposer({ timeZone, plain = false, onCreated }: Campaig
             : `Start ${days}-day campaign · ${parsed.value.toFixed(2)}`
         }
         loading={busy}
-        disabled={!request}
-        onPress={() => {
-          if (!request) return;
-          setBusy(true);
-          createCampaign(request)
-            .then((campaign) => {
-              onCreated(campaign);
-              setBusy(false);
-            })
-            .catch(() => {
-              showToast("Couldn't start the campaign", { tone: 'error' });
-              setBusy(false);
-            });
-        }}
+        disabled={Boolean(blockReason) || !request}
+        onPress={start}
       />
-    </View>
+    </>
+  );
+
+  return (
+    <Sheet visible={visible} title="New campaign" onClose={onClose} footer={footer}>
+      <View style={styles.body}>
+        <Text variant="bodySmall" tone="secondary">
+          Set your own combined-odds target and length, then choose what the slips may be built
+          from. Combined odds are the product of legs from different matches, and no leg is dropped
+          to hit the target.
+        </Text>
+
+        <Input
+          label="Target combined odds"
+          value={targetText}
+          onChangeText={setTargetText}
+          keyboardType="decimal-pad"
+          placeholder="2.00"
+          accessibilityHint={`Any value from ${MIN_TARGET.toFixed(2)} to ${MAX_TARGET.toFixed(2)}`}
+          error={parsed.error ?? undefined}
+        />
+        <Text variant="caption" tone="muted">
+          Allowed range {MIN_TARGET.toFixed(2)} to {MAX_TARGET.toFixed(2)}. Quick picks are
+          shortcuts, not limits.
+        </Text>
+        <View style={styles.chips}>
+          {QUICK_TARGETS.map((value) => (
+            <FilterChip
+              key={value}
+              label={value.toFixed(2)}
+              selected={parsed.value === value}
+              onPress={() => setTargetText(value.toFixed(2))}
+              accessibilityLabel={`Use target ${value.toFixed(2)}`}
+            />
+          ))}
+        </View>
+
+        <Text variant="label">Days to run</Text>
+        <View style={styles.stepper}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Fewer days"
+            disabled={days <= MIN_DAYS}
+            onPress={() => setDays(clampDays(days - 1))}
+            style={[styles.step, days <= MIN_DAYS && styles.stepOff]}>
+            <Icon name="minus" size={layout.iconNav} color={color.text.primary} />
+          </Pressable>
+          <Text accessibilityLiveRegion="polite" style={styles.stepValue}>
+            {days} {days === 1 ? 'day' : 'days'}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="More days"
+            disabled={days >= MAX_DAYS}
+            onPress={() => setDays(clampDays(days + 1))}
+            style={[styles.step, days >= MAX_DAYS && styles.stepOff]}>
+            <Icon name="add" size={layout.iconNav} color={color.text.primary} />
+          </Pressable>
+        </View>
+
+        <Text variant="label">Markets to build from</Text>
+        <Text variant="caption" tone="muted">
+          Leave all off to use every market that has been tested on past results.
+        </Text>
+        <View style={styles.chips}>
+          {MARKET_FAMILIES.map((family) => (
+            <FilterChip
+              key={family.id}
+              label={family.thin ? `${family.label} · early estimate` : family.label}
+              selected={markets.includes(family.id)}
+              onPress={() => setMarkets(toggle(markets, family.id))}
+              accessibilityLabel={`${family.label}${family.thin ? `, ${COPY.early}` : ''}`}
+            />
+          ))}
+        </View>
+        <View style={styles.switchRow}>
+          <View style={styles.flex}>
+            <Text variant="label">{COPY.toggleLabel}</Text>
+            <Text variant="caption" tone="muted">
+              {COPY.toggleHint}
+            </Text>
+          </View>
+          <Switch
+            accessibilityLabel={COPY.toggleLabel}
+            value={includeEarly}
+            onValueChange={setIncludeEarly}
+            trackColor={{ false: glass.fillStrong, true: color.accent.primary }}
+            thumbColor={color.text.primary}
+          />
+        </View>
+
+        <Text variant="label">Leagues to build from</Text>
+        <Text variant="caption" tone="muted">
+          Leave all off to use every league.
+        </Text>
+        <View style={styles.chips}>
+          {leagues.map((league) => (
+            <FilterChip
+              key={league.id}
+              label={league.name}
+              selected={competitions.includes(league.id)}
+              onPress={() => setCompetitions(toggle(competitions, league.id))}
+            />
+          ))}
+        </View>
+
+        <Text variant="label">Only these matches (optional)</Text>
+        {pinnable.length === 0 ? (
+          <Text variant="caption" tone="muted">
+            {catalogLoading
+              ? 'Loading upcoming matches…'
+              : 'No upcoming matches for these leagues right now.'}
+          </Text>
+        ) : (
+          <>
+            <Text variant="caption" tone="muted">
+              Pin matches to build only from them. If they cannot reach your target you will be
+              told.
+            </Text>
+            <View style={styles.pinList}>
+              {pinnable.map(({ match }) => {
+                const on = pinned.includes(match.id);
+                return (
+                  <Pressable
+                    key={match.id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: on }}
+                    accessibilityLabel={`${match.home.name} versus ${match.away.name}`}
+                    onPress={() => setPinned(toggle(pinned, match.id))}
+                    style={[styles.pin, on && styles.pinOn]}>
+                    <View style={styles.flex}>
+                      <Text variant="bodySmall" numberOfLines={2}>
+                        {match.home.name} v {match.away.name}
+                      </Text>
+                      <Text variant="caption" tone="muted">
+                        {match.competition.name} · {formatTime(match.kickoffUtc, timeZone)}
+                      </Text>
+                    </View>
+                    {on ? (
+                      <Icon name="check" size={layout.iconControl} color={color.accent.primary} />
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          </>
+        )}
+
+        <PreviewPanel
+          state={state}
+          blocked={Boolean(blockReason)}
+          target={parsed.value}
+          onRetry={() => setRetry((value) => value + 1)}
+        />
+      </View>
+    </Sheet>
   );
 }
 
 function PreviewPanel({
-  preview,
-  loading,
-  failed,
-  hasTarget,
+  state,
+  blocked,
   target,
+  onRetry,
 }: {
-  preview: CampaignPreview | null;
-  loading: boolean;
-  failed: boolean;
-  hasTarget: boolean;
+  state: PreviewState;
+  blocked: boolean;
   target: number | null;
+  onRetry: () => void;
 }) {
   return (
     <GlassCard style={styles.preview}>
       <Text variant="h3">Preview combination</Text>
-      {!hasTarget ? (
-        <Text tone="secondary">Enter a valid target to see what it would build.</Text>
-      ) : failed ? (
-        <Text tone="warning">Preview unavailable right now. You can still start the campaign.</Text>
-      ) : loading && !preview ? (
-        <Text tone="secondary">Building preview from current prices…</Text>
-      ) : preview && !preview.feasible ? (
+      {blocked || state.kind === 'idle' ? (
+        <Text tone="secondary">Fix the issue shown under the Start button to see what this would build.</Text>
+      ) : state.kind === 'loading' ? (
+        <Text tone="secondary" accessibilityLiveRegion="polite">
+          Checking today's prices. This can take up to 10 seconds.
+        </Text>
+      ) : state.kind === 'failed' ? (
         <View style={styles.gap}>
-          <StatusChip label="Target cannot be hit from these choices" tone="warn" />
-          <Text tone="secondary">{preview.message}</Text>
+          <Text tone="warning">The preview didn't load. You can still start the campaign.</Text>
+          <Button label="Try preview again" variant="secondary" onPress={onRetry} />
+        </View>
+      ) : !state.preview.feasible ? (
+        <View style={styles.gap}>
+          <StatusChip label={`Can't reach ${target?.toFixed(2)} from these choices`} tone="warn" />
+          <Text tone="secondary">{state.preview.message}</Text>
           <Text variant="caption" tone="muted">
-            Nothing outside your choices is added to reach {target?.toFixed(2)}.
+            Nothing outside your choices is added to reach the target.
           </Text>
         </View>
-      ) : preview ? (
+      ) : (
         <View style={styles.gap}>
-          {preview.slips.map((slip) => (
+          {state.preview.slips.map((slip) => (
             <View key={slip.day} style={styles.gap}>
               <View style={styles.slipHead}>
                 <Text variant="label">{slip.day}</Text>
@@ -353,50 +395,37 @@ function PreviewPanel({
                   </Text>
                   <View style={styles.chips}>
                     <StatusChip
-                      label={leg.validated ? 'Validated' : 'Unvalidated'}
+                      label={leg.validated ? COPY.tested : `${COPY.early}: ${COPY.earlyHint}`}
                       tone={leg.validated ? 'good' : 'warn'}
                     />
                     <StatusChip
-                      label={leg.valuePasses ? 'Value passes' : 'Value does not pass'}
+                      label={leg.valuePasses ? COPY.valuePasses : COPY.valueFails}
                       tone={leg.valuePasses ? 'good' : 'warn'}
                     />
                   </View>
                 </View>
               ))}
               <Text variant="caption" tone="muted">
-                Product of {slip.legs.length} legs from different matches. Chance all legs win about{' '}
-                {Math.round(slip.jointProbability * 100)}% (model estimate, discounted for shared
-                error; the discount is a {preview.correlationDiscountBasis}).
+                Product of {slip.legs.length} legs from different matches. Chance all legs win is
+                about {Math.round(slip.jointProbability * 100)}% (a model estimate, reduced for
+                shared error; the reduction is a {state.preview.correlationDiscountBasis}).
               </Text>
             </View>
           ))}
-          {preview.unvalidatedIncluded ? (
-            <StatusChip label="Includes unvalidated markets" tone="warn" />
+          {state.preview.unvalidatedIncluded ? (
+            <StatusChip label={`Includes early estimates: ${COPY.earlyHint}`} tone="warn" />
           ) : null}
           <Text variant="caption" tone="muted">
-            {preview.note}
+            {state.preview.note}
           </Text>
         </View>
-      ) : null}
-      {loading && preview ? (
-        <Text variant="caption" tone="muted">
-          Updating…
-        </Text>
-      ) : null}
+      )}
     </GlassCard>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: color.bg.surface,
-    borderColor: color.border.subtle,
-    borderRadius: radius.card,
-    borderWidth: 1,
-    gap: space[12],
-    padding: space[16],
-  },
-  plain: { gap: space[12] },
+  body: { gap: space[12], paddingBottom: space[8] },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space[8] },
   stepper: { alignItems: 'center', flexDirection: 'row', gap: space[16] },
   step: {

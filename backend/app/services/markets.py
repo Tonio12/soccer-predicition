@@ -12,9 +12,9 @@ def model_status_factor(forecast) -> dict:
     validated = bool((forecast.evidence or {}).get("validated"))
     return {
         "label": "Model status",
-        "explanation": "Validated: beat the baseline on held-out fixtures in a chronological backtest."
+        "explanation": "Tested on past results: it beat a simple baseline on matches it had not seen."
         if validated
-        else "Unvalidated for this market: baseline estimate, not a historical accuracy claim.",
+        else "Early estimate: not enough past results to trust yet. This is a rough guide, not a track record.",
     }
 
 

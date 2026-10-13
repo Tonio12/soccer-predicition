@@ -5,6 +5,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   useWindowDimensions,
   View,
@@ -21,11 +22,13 @@ type SheetProps = {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  /** Pinned under the scrolling body, e.g. the primary action. */
+  footer?: ReactNode;
 };
 
-export function Sheet({ visible, title, onClose, children }: SheetProps) {
+export function Sheet({ visible, title, onClose, children, footer }: SheetProps) {
   const reduced = useReducedMotion();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const centered = width >= layout.breakpointMd;
 
@@ -56,7 +59,11 @@ export function Sheet({ visible, title, onClose, children }: SheetProps) {
           style={[
             centered ? styles.dialog : styles.sheet,
             centered ? overlayShadow : null,
-            { paddingBottom: centered ? space[24] : Math.max(insets.bottom, space[16]), zIndex: zIndex.dialog },
+            {
+              maxHeight: height * 0.92,
+              paddingBottom: centered ? space[24] : Math.max(insets.bottom, space[16]),
+              zIndex: zIndex.dialog,
+            },
           ]}>
           <View style={styles.header}>
             <Text variant="h3">{title}</Text>
@@ -68,7 +75,13 @@ export function Sheet({ visible, title, onClose, children }: SheetProps) {
               <Icon name="close" color={color.text.primary} size={layout.iconControl} />
             </Pressable>
           </View>
-          {children}
+          <ScrollView
+            style={styles.body}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}>
+            {children}
+          </ScrollView>
+          {footer ? <View style={styles.footer}>{footer}</View> : null}
         </View>
       </View>
     </Modal>
@@ -107,6 +120,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: space[16],
   },
+  body: { flexGrow: 0, flexShrink: 1 },
+  footer: { gap: space[8], paddingTop: space[12] },
   close: {
     alignItems: 'center',
     height: layout.touch,

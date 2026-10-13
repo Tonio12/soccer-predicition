@@ -137,8 +137,8 @@ def test_market_cards_state_validation_status():
 
     from app.services.markets import model_status_factor
 
-    assert model_status_factor(SimpleNamespace(evidence={"validated": True}))["explanation"].startswith("Validated")
-    assert "Unvalidated" in model_status_factor(SimpleNamespace(evidence={}))["explanation"]
+    assert model_status_factor(SimpleNamespace(evidence={"validated": True}))["explanation"].startswith("Tested on past results")
+    assert "Early estimate" in model_status_factor(SimpleNamespace(evidence={}))["explanation"]
 
 
 def test_layer_copy_lists_only_applied_gated_layers():

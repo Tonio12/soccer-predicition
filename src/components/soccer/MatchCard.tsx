@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { GlassCard } from '@/src/components/glass/GlassCard';
+import { COPY } from '@/src/lib/campaignBuilder';
 import { StatusChip } from '@/src/components/glass/StatusChip';
 import { TeamBadge } from '@/src/components/glass/TeamBadge';
 import { Icon } from '@/src/components/ui/Icon';
@@ -120,7 +121,7 @@ export function MatchCard({ bundle, timeZone, saved, onToggleSave }: MatchCardPr
           </Text>
           {headlinePick ? (
             <StatusChip
-              label={headlinePick.validated ? 'Validated model' : 'Unvalidated model'}
+              label={headlinePick.validated ? COPY.tested : `${COPY.early}: ${COPY.earlyHint}`}
               tone={headlinePick.validated ? 'good' : 'warn'}
             />
           ) : null}

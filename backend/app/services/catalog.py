@@ -174,7 +174,7 @@ CANDIDATE_REASONS = {
     "odds_too_long": "Withheld because market odds were unusually long versus the model.",
     "book_disagreement": "Withheld because bookmakers disagreed too widely.",
     "insufficient_data": "Withheld because recent team samples are too thin.",
-    "model_not_validated": "Withheld because this market is not yet chronologically validated.",
+    "model_not_validated": "Withheld: not enough past results to trust this market yet.",
     "stale_prediction": "Withheld because the forecast is stale.",
     "insufficient_value": "Withheld because the conservative expected value is not positive.",
     "demo_data": "Withheld because this is labeled demo data.",

@@ -127,3 +127,19 @@ test('corners and shots count as unvalidated markets', () => {
   assert.equal(builder.usesThinMarket(['1x2', 'goals']), false);
   assert.equal(builder.usesThinMarket(['1x2', 'shots']), true);
 });
+
+test('Start says why it is off, in plain words', () => {
+  assert.match(builder.startBlockReason('Target must be between 1.20 and 50.00.', [], false), /Target must be/);
+  assert.match(builder.startBlockReason(null, ['corners', 'shots'], false), /early estimates/);
+  assert.equal(builder.startBlockReason(null, ['corners', 'shots'], true), null);
+  assert.equal(builder.startBlockReason(null, ['1x2', 'corners'], false), null);
+  assert.equal(builder.startBlockReason(null, [], false), null);
+});
+
+test('user-facing copy avoids validation jargon', () => {
+  const text = Object.values(builder.COPY).join(' ').toLowerCase();
+  assert.ok(!text.includes('validated'));
+  assert.ok(!text.includes('unverified'));
+  assert.ok(text.includes('early estimate'));
+  assert.ok(text.includes('tested on past results'));
+});
