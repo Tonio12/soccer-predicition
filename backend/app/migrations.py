@@ -17,11 +17,27 @@ LEDGERS = (
 )
 
 
+# Read-path indexes. Additive and idempotent: IF NOT EXISTS, never drops or rewrites data.
+INDEXES = (
+    "CREATE INDEX IF NOT EXISTS ix_odds_snapshots_match_captured ON odds_snapshots (match_id, captured_at DESC)",
+    "CREATE INDEX IF NOT EXISTS ix_forecast_ledger_match_market_generated ON forecast_ledger (match_id, market, generated_at DESC)",
+    "CREATE INDEX IF NOT EXISTS ix_matches_status_kickoff ON matches (status, kickoff_utc)",
+    "CREATE INDEX IF NOT EXISTS ix_result_observations_match_available ON result_observations (match_id, available_at)",
+    "CREATE INDEX IF NOT EXISTS ix_stat_observations_team_available ON stat_observations (team_id, available_at)",
+)
+
+
+def ensure_indexes(connection) -> None:
+    for statement in INDEXES:
+        connection.execute(text(statement))
+
+
 def initialize_schema(engine):
     Base.metadata.create_all(bind=engine)
     if engine.dialect.name != "postgresql":
         return
     with engine.begin() as connection:
+        ensure_indexes(connection)
         for column, kind in (
             ("start_date", "VARCHAR"),
             ("time_zone", "VARCHAR"),
