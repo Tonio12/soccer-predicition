@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import HeadToHeadSnapshot, IngestionAttempt, Match, ProviderFixture
+from app.services.http_cache import cached_client
 from app.services.apifootball import _headers
 from app.services.evidence import now_utc, utc
 from app.services.market_specs import parse_market
@@ -185,8 +186,8 @@ def fetch_head_to_head(db: Session, match: Match, *, force: bool = False) -> Hea
     ids = api_team_ids(db, match)
     if ids and settings.api_football_key:
         try:
-            with httpx.Client(
-                base_url=settings.api_football_base, headers=_headers(), timeout=15
+            with cached_client(
+                db, base_url=settings.api_football_base, headers=_headers(), timeout=15
             ) as client:
                 response = client.get(
                     "/fixtures/headtohead",
@@ -272,8 +273,8 @@ def enrich_h2h_statistics(db: Session, match: Match) -> int:
     updated = 0
     limit = settings.h2h_statistics_request_limit
     try:
-        with httpx.Client(
-            base_url=settings.api_football_base, headers=_headers(), timeout=15
+        with cached_client(
+            db, base_url=settings.api_football_base, headers=_headers(), timeout=15
         ) as client:
             for item in pending[:limit]:
                 try:

@@ -17,6 +17,7 @@ from app.models import (
 )
 from app.services.apifootball import _headers, register_fixture, resolve_fixture
 from app.services.evidence import now_utc, utc
+from app.services.http_cache import cached_client
 
 SCHEMA_VERSION = 2
 
@@ -226,8 +227,8 @@ def ingest_statistics(db, limit=None, match_ids=None, max_requests=None, force=F
             raise ProviderUnavailable()
 
     attempted = 0
-    with httpx.Client(
-        base_url=settings.api_football_base, headers=_headers(), timeout=15
+    with cached_client(
+        db, base_url=settings.api_football_base, headers=_headers(), timeout=15
     ) as client:
         for match in queue:
             day = utc(match.kickoff_utc).date().isoformat()

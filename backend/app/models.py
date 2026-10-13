@@ -374,6 +374,33 @@ event.listen(FeatureObservation, "before_update", _immutable_evidence)
 event.listen(FeatureObservation, "before_delete", _immutable_evidence)
 
 
+class ApiCacheEntry(Base):
+    """Raw provider response keyed by endpoint plus normalised parameters."""
+
+    __tablename__ = "api_cache"
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    endpoint: Mapped[str] = mapped_column(String, index=True)
+    params: Mapped[dict] = mapped_column(JSON().with_variant(JSONB, "postgresql"), default=dict)
+    status: Mapped[int] = mapped_column(Integer)
+    body: Mapped[dict | list | None] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"), nullable=True
+    )
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    # None means the response is final and is never fetched again.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ApiCallLog(Base):
+    """One row per request that actually left the machine, for counting spend."""
+
+    __tablename__ = "api_call_log"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    provider: Mapped[str] = mapped_column(String, index=True)
+    endpoint: Mapped[str] = mapped_column(String, index=True)
+    status: Mapped[int] = mapped_column(Integer)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 class IngestionAttempt(Base):
     __tablename__ = "ingestion_attempts"
     key: Mapped[str] = mapped_column(String, primary_key=True)

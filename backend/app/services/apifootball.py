@@ -20,6 +20,7 @@ from app.models import (
     Team,
 )
 from app.services.evidence import utc
+from app.services.http_cache import cached_client
 from app.services.market_specs import parse_market
 
 PREFERRED_BOOKS = (("Bet365", 8), ("1xBet", 11))
@@ -862,8 +863,8 @@ def ingest_national_history(db: Session, matches: list[Match]) -> dict:
     if not refetch and not needed:
         return report
     try:
-        with httpx.Client(
-            timeout=20.0, headers=_headers(), base_url=settings.api_football_base
+        with cached_client(
+            db, timeout=20.0, headers=_headers(), base_url=settings.api_football_base
         ) as client:
             for offset in range(0, len(refetch), _FIXTURE_ID_BATCH):
                 if not api_football_available():
@@ -952,8 +953,8 @@ def ingest_pending_campaign_fixtures(db: Session) -> int:
     teams = db.query(Team).all()
     count = 0
     try:
-        with httpx.Client(
-            timeout=20.0, headers=_headers(), base_url=settings.api_football_base
+        with cached_client(
+            db, timeout=20.0, headers=_headers(), base_url=settings.api_football_base
         ) as client:
             for offset in range(0, len(fixture_ids), _FIXTURE_ID_BATCH):
                 if not api_football_available():
@@ -1012,8 +1013,8 @@ def ingest_api_football_fixtures(db: Session) -> int:
     count = 0
     recorded = False
     try:
-        with httpx.Client(
-            timeout=20.0, headers=_headers(), base_url=settings.api_football_base
+        with cached_client(
+            db, timeout=20.0, headers=_headers(), base_url=settings.api_football_base
         ) as client:
             for league_id, (competition_id, name) in API_FOOTBALL_COMPETITIONS.items():
                 if not api_football_available():
@@ -1178,7 +1179,7 @@ def ingest_api_football_odds(
         else:
             unmapped_dates.add(_aware(match.kickoff_utc).date().isoformat())
     try:
-        with httpx.Client(timeout=20.0, headers=_headers()) as client:
+        with cached_client(db, timeout=20.0, headers=_headers()) as client:
             for day in sorted(unmapped_dates):
                 if not api_football_available():
                     rate_limited = True
