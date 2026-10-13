@@ -10,7 +10,7 @@ September 16 update: user selected Matchday Journal option 1 for the app-wide re
 The current visual source is `assets/concepts/matchday-journal.png`. This section supersedes older assumptions below where they conflict.
 
 - Product: mobile subscription soccer analytics with daily multi-match combinations, individual picks, and rollover campaigns. Additional markets include corners, shots and goal kicks when supplied by the data source.
-- Light editorial theme is now active. Use `color` in `src/theme/tokens.ts`; it aliases the light palette. Forest green actions, warm white backgrounds, readable Inter body text, Barlow Condensed for the Home heading only.
+- Dark gradient theme is now active (October 2026, replacing the light editorial theme). Use `color` in `src/theme/tokens.ts`; it aliases `colorNight`. Page background is the `gradient.screen` deep-teal-to-near-black fade, cards are `glass` surfaces, the accent is mint (`#3FD3C0`) with dark ink on it, navigation is a floating pill bar where the active tab expands. Barlow Condensed for headings, Inter for body. The light palette is kept for reference.
 - Navigation: Home, Picks, Campaigns, Account. Saved predictions remain accessible from Account. Existing match routes and API integrations remain in use.
 - Home: compact brand and plan preview badge, heading/date, short stadium image, combination with paired team badges, individual market labels and decimal prices, analysis action, campaign summary.
 - Multiply individual prices to obtain combined odds; never treat the target as the actual quoted price. Never silently omit an invalid leg. A combination requires distinct matches and compatible bookmaker prices. Display an unavailable state if the supplied combination is invalid or missing.
@@ -41,7 +41,7 @@ Build a focused sports analytics experience: light surfaces, clear numbers, fore
 
 ## 2. Color tokens
 
-Light mode is active. Use semantic tokens from the selected implementation; the dark palette remains a reference for future theming.
+The night palette is active. Use semantic tokens from the selected implementation; the light palette remains a reference.
 
 | Semantic token | Dark | Light | Purpose |
 | --- | --- | --- | --- |
