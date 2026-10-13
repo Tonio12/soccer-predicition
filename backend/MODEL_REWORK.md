@@ -105,3 +105,21 @@ treat the 1x2 "validated" flag as optimistic.
   same threshold as the market anchor.
 - Expected paid calls: about 30 to 40 a day for injuries and roughly 100 to 150 for
   lineups at around 40 fixtures a day, so under 200.
+
+## Round 4: top-flight statistics backfill
+
+- Scope: epl, laliga, seriea, bundesliga, ligue1, eredivisie, primeira, brasileirao,
+  jupiler. No second tiers, cups or international sides (`TOP_FLIGHT` in
+  `services/statistics_worker.py`).
+- Queue: 7,448 finished matches without statistics (2,722 from the last 400 days at
+  priority 20, 4,726 older within the 3-year model window at priority 30). The worker takes
+  anything below 100, after the live queue at 0 and 10.
+- Budget: `statistics_daily_budget` is now 4,500 requests per day counting all traffic, so
+  live use keeps at least 1,500. Responses are cached, and a match whose both sides are
+  already stored is skipped and its job retired (this removed repeat purchases of
+  statistics we already held).
+- No-data matches are not asked again for 30 days (`statistics_no_data_retry_days`).
+- It does not run by itself. The worker is its own process, not part of the API service:
+  `docker compose run --rm api python -m app.services.statistics_worker --top-flight`
+  (stop it with Ctrl-C; it resumes from the queue).
+- First bounded batch: 214 requests, 171 matches attempted, 165 stored, 6 without data.
