@@ -4,7 +4,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { OfflineBanner } from '@/src/components/ui/OfflineBanner';
 import { Text } from '@/src/components/ui/Text';
-import { color, editorial, layout, space } from '@/src/theme/tokens';
+import { FLOATING_BAR_CLEARANCE } from '@/src/components/glass/FloatingTabBar';
+import { gradientStyle } from '@/src/theme/gradientStyle';
+import { color, gradient, layout, space } from '@/src/theme/tokens';
 import { useCatalog } from '@/src/store/catalog';
 import { useSettings } from '@/src/store/settings';
 
@@ -54,6 +56,7 @@ export function Screen({
   );
 
   return (
+    <View style={styles.backdrop}>
     <SafeAreaView edges={['top']} style={styles.safe}>
       <View style={[styles.gutter, { maxWidth }]}>
         {title ? (
@@ -80,12 +83,18 @@ export function Screen({
         )}
       </View>
     </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: {
+  backdrop: {
     backgroundColor: color.bg.canvas,
+    ...gradientStyle(gradient.screen),
+    flex: 1,
+  },
+  safe: {
+    backgroundColor: 'transparent',
     flex: 1,
   },
   gutter: {
@@ -115,6 +124,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingBottom: space[32],
+    paddingBottom: FLOATING_BAR_CLEARANCE + space[16],
   },
 });

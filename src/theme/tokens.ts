@@ -3,38 +3,53 @@
  * Screens must import these — never scatter hex, spacing, or type sizes.
  */
 
-export const colorDark = {
+/** Dark gradient direction: deep teal fading to near-black, mint accent, glass cards. */
+export const colorNight = {
   bg: {
-    canvas: '#0B1014',
-    surface: '#141C23',
-    elevated: '#1C2832',
-    hover: '#24333F',
+    canvas: '#050B0C',
+    surface: '#0E1D1E',
+    elevated: '#142A2B',
+    hover: '#1B3637',
   },
   border: {
-    subtle: '#2A3945',
-    control: '#718493',
+    subtle: '#1F3A3B',
+    control: '#6E9291',
   },
   text: {
-    primary: '#F3F7FA',
-    secondary: '#B2C0CB',
-    muted: '#8C9EAD',
+    primary: '#F1FAF8',
+    secondary: '#B7CFCB',
+    muted: '#8DABA6',
   },
   accent: {
-    primary: '#4ADE80',
-    onPrimary: '#082413',
-    subtle: '#163B29',
+    primary: '#3FD3C0',
+    onPrimary: '#04201D',
+    subtle: '#0F3A37',
   },
   status: {
-    info: '#80BFFF',
+    info: '#7CC4FF',
     warning: '#F4C46A',
     warningSubtle: '#3A2C12',
-    danger: '#FF9292',
+    danger: '#FF9A9A',
   },
   chart: {
-    home: '#80BFFF',
+    home: '#7CC4FF',
     draw: '#B6A5F5',
     away: '#F4C46A',
   },
+} as const;
+
+/** Page background and glass surfaces for the dark gradient direction. */
+export const gradient = {
+  screen: 'linear-gradient(180deg, #0B4F4B 0%, #0A3433 30%, #061314 62%, #050B0C 100%)',
+  hero: 'linear-gradient(135deg, #12756B 0%, #0B4A47 55%, #082B2B 100%)',
+} as const;
+
+export const glass = {
+  fill: 'rgba(255,255,255,0.06)',
+  fillStrong: 'rgba(255,255,255,0.10)',
+  border: 'rgba(255,255,255,0.12)',
+  scrim: 'rgba(5,11,12,0.72)',
+  win: 'rgba(63,211,192,0.16)',
 } as const;
 
 /** Light palette is stored so screens never hardcode overrides. Do not apply until requested. */
@@ -72,8 +87,8 @@ export const colorLight = {
   },
 } as const;
 
-/** Active palette follows the selected light editorial Home design. */
-export const color = colorLight;
+/** Active palette: dark gradient direction (selected after the light editorial theme). */
+export const color = colorNight;
 export const editorial = {
   headingFamily: 'BarlowCondensed_700Bold',
   headingSize: 38,

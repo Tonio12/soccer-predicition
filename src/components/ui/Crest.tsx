@@ -46,7 +46,7 @@ function badgeFor(name: string) {
   return match?.[1];
 }
 
-function initials(name: string): string {
+export function shortCode(name: string): string {
   const badge = badgeFor(name);
   if (badge) return badge.initials;
   const parts = name
@@ -89,11 +89,11 @@ export function Crest({ name, uri, size }: CrestProps) {
           variant="caption"
           style={{
             fontFamily: fontFamily.semibold,
-            color: badgeFor(name) ? color.accent.onPrimary : color.text.primary,
+            color: color.text.primary,
             fontSize: Math.max(10, size / 2.6),
             lineHeight: type.caption.lineHeight,
           }}>
-          {initials(name)}
+          {shortCode(name)}
         </Text>
       )}
     </View>

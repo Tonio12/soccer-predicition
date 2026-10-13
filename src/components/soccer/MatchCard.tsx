@@ -1,18 +1,18 @@
 import { useRouter } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { Crest } from '@/src/components/ui/Crest';
+import { GlassCard } from '@/src/components/glass/GlassCard';
+import { TeamBadge } from '@/src/components/glass/TeamBadge';
 import { Icon } from '@/src/components/ui/Icon';
 import { Text } from '@/src/components/ui/Text';
-import { formatTime, isStale, statusLabel } from '@/src/lib/datetime';
+import { formatTime, formatWeekdayShort, isStale, statusLabel } from '@/src/lib/datetime';
 import {
   areProbabilitiesValid,
   bookmakerPriceCopy,
   displayPercents,
   pickLine,
 } from '@/src/lib/probabilities';
-import { displayTeamName } from '@/src/lib/teamNames';
-import { color, layout, space } from '@/src/theme/tokens';
+import { color, fontFamily, glass, layout, radius, space } from '@/src/theme/tokens';
 import type { MatchBundle } from '@/src/types/football';
 
 import { SaveButton } from './SaveButton';
@@ -66,81 +66,59 @@ export function MatchCard({ bundle, timeZone, saved, onToggleSave }: MatchCardPr
   const live = match.status === 'live';
   const label = `${match.home.name} vs ${match.away.name}. ${statusCopy(match, timeZone)}. ${summary ?? 'Prediction not available for this match.'}${modelLine && bookLine ? ` ${bookLine}` : ''}`;
 
+  const centre =
+    (finished || live) && match.score ? (
+      <Text style={[styles.score, live && styles.liveScore]}>
+        {match.score.home} - {match.score.away}
+      </Text>
+    ) : (
+      <Text style={styles.vs}>Vs</Text>
+    );
+  const tab =
+    match.status === 'scheduled'
+      ? `${formatWeekdayShort(match.kickoffUtc, timeZone)} / ${formatTime(match.kickoffUtc, timeZone)}`
+      : statusCopy(match, timeZone);
+
   return (
-    <View style={styles.card}>
-      <View style={styles.top}>
-        <Pressable
-          accessibilityRole="link"
-          accessibilityLabel={label}
-          onPress={() => router.push(`/match/${match.id}`)}
-          style={styles.fixture}>
-          <View style={styles.crests}>
-            <Crest name={match.home.name} uri={match.home.crestUrl} size={layout.crestCard} />
-            <Crest name={match.away.name} uri={match.away.crestUrl} size={layout.crestCard} />
-          </View>
-          <View style={styles.names}>
-            <Text variant="label" numberOfLines={2}>
-              {displayTeamName(match.home.name)}
-            </Text>
-            <Text variant="label" numberOfLines={2}>
-              {displayTeamName(match.away.name)}
-            </Text>
-          </View>
-          <View style={styles.result}>
-            {finished && match.score ? (
-              <>
-                <Text variant="h2" style={styles.score}>
-                  {match.score.home}
-                </Text>
-                <View style={styles.awayScore}>
-                  <Text variant="caption" tone="muted">
-                    FT
-                  </Text>
-                  <Text variant="h2" style={styles.score}>
-                    {match.score.away}
-                  </Text>
-                </View>
-              </>
-            ) : live && match.score ? (
-              <>
-                <Text variant="h2" style={styles.score} tone="danger">
-                  {match.score.home}
-                </Text>
-                <View style={styles.awayScore}>
-                  <Text variant="caption" tone="danger">
-                    {match.minute != null ? `${match.minute}′` : 'Live'}
-                  </Text>
-                  <Text variant="h2" style={styles.score} tone="danger">
-                    {match.score.away}
-                  </Text>
-                </View>
-              </>
-            ) : (
-              <Text variant="caption" tone={match.status === 'scheduled' ? 'secondary' : 'muted'}>
-                {statusCopy(match, timeZone)}
-              </Text>
-            )}
-          </View>
-        </Pressable>
-        <SaveButton
-          saved={saved}
-          homeName={match.home.name}
-          awayName={match.away.name}
-          onToggle={onToggleSave}
-        />
+    <GlassCard padded={false} style={styles.card}>
+      <View style={styles.tabRow}>
+        <View style={[styles.tab, live && styles.tabLive]}>
+          <Text style={[styles.tabText, live && styles.tabTextLive]} numberOfLines={1}>
+            {tab}
+          </Text>
+        </View>
+        <View style={styles.save}>
+          <SaveButton
+            saved={saved}
+            homeName={match.home.name}
+            awayName={match.away.name}
+            onToggle={onToggleSave}
+          />
+        </View>
       </View>
       <Pressable
         accessibilityRole="link"
         accessibilityLabel={label}
         onPress={() => router.push(`/match/${match.id}`)}
+        style={styles.teams}>
+        <TeamBadge name={match.home.name} uri={match.home.crestUrl} />
+        <View style={styles.centre}>{centre}</View>
+        <TeamBadge name={match.away.name} uri={match.away.crestUrl} />
+      </Pressable>
+      <View style={styles.divider} />
+      <Pressable
+        accessibilityRole="link"
+        accessibilityLabel={label}
+        onPress={() => router.push(`/match/${match.id}`)}
         style={styles.prediction}>
+        <Icon name="pitch" color={color.accent.primary} size={layout.iconControl} />
         <Text variant="caption" tone="secondary" style={styles.summary} numberOfLines={2}>
           {stale ? 'Stale data · ' : ''}
           {summary ?? 'Prediction not available for this match.'}
         </Text>
         <Icon name="chevron" color={color.text.muted} size={layout.iconControl} />
       </Pressable>
-    </View>
+    </GlassCard>
   );
 }
 
@@ -155,57 +133,44 @@ function statusCopy(match: MatchBundle['match'], timeZone: string): string {
 }
 
 const styles = StyleSheet.create({
-  card: {
-    borderBottomColor: color.border.subtle,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: space[8],
-    paddingVertical: space[12],
+  card: { marginBottom: space[12] },
+  tabRow: { alignItems: 'flex-start', flexDirection: 'row', justifyContent: 'center' },
+  tab: {
+    backgroundColor: glass.fillStrong,
+    borderBottomLeftRadius: radius.card,
+    borderBottomRightRadius: radius.card,
+    paddingHorizontal: space[20],
+    paddingVertical: space[4],
   },
-  top: {
+  tabLive: { backgroundColor: color.accent.primary },
+  tabText: { color: color.text.secondary, fontFamily: fontFamily.semibold, fontSize: 12, lineHeight: 18 },
+  tabTextLive: { color: color.accent.onPrimary },
+  save: { position: 'absolute', right: 0, top: 0 },
+  teams: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: space[4],
+    justifyContent: 'space-between',
+    paddingHorizontal: space[20],
+    paddingVertical: space[16],
   },
-  fixture: {
-    alignItems: 'center',
-    flex: 1,
-    flexDirection: 'row',
-    gap: space[12],
-    minWidth: 0,
-  },
-  crests: {
-    gap: space[8],
-  },
-  names: {
-    flex: 1,
-    gap: space[8],
-    justifyContent: 'center',
-    minWidth: 0,
-  },
-  result: {
-    alignItems: 'flex-end',
-    gap: space[8],
-    justifyContent: 'center',
-    minWidth: space[40],
-  },
-  awayScore: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: space[8],
-  },
+  centre: { alignItems: 'center', flex: 1 },
+  vs: { color: color.text.primary, fontFamily: fontFamily.bold, fontSize: 28, lineHeight: 34 },
   score: {
+    color: color.text.primary,
+    fontFamily: fontFamily.bold,
+    fontSize: 28,
     fontVariant: ['tabular-nums'],
-    minWidth: space[24],
-    textAlign: 'right',
+    lineHeight: 34,
   },
+  liveScore: { color: color.accent.primary },
+  divider: { backgroundColor: color.accent.primary, height: 1, marginHorizontal: space[20], opacity: 0.5 },
   prediction: {
     alignItems: 'center',
     flexDirection: 'row',
     gap: space[8],
     minHeight: layout.touch,
-    paddingLeft: layout.crestCard + space[12],
+    paddingHorizontal: space[16],
+    paddingVertical: space[8],
   },
-  summary: {
-    flex: 1,
-  },
+  summary: { flex: 1 },
 });
