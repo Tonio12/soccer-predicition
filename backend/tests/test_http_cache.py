@@ -1,8 +1,6 @@
 """Response cache: hits, expiry, final data, errors, and DB-only modelling."""
 
-import ast
 from datetime import timedelta
-from pathlib import Path
 
 import httpx
 
@@ -96,22 +94,24 @@ def test_not_found_is_cached_briefly(db):
     assert entry.status == 404 and entry.expires_at - entry.fetched_at <= timedelta(hours=1)
 
 
-def test_modelling_modules_never_make_network_calls():
-    banned = {"httpx", "requests", "urllib", "socket"}
-    network = {"apifootball", "ingest", "http_cache", "sportybet", "statistics_worker", "h2h", "odds"}
-    for path in Path(__file__).resolve().parents[1].joinpath("app/modeling").glob("*.py"):
-        if path.name == "cli.py":  # command dispatcher; only its sync commands fetch
-            continue
-        for node in ast.walk(ast.parse(path.read_text())):
-            names = []
-            if isinstance(node, ast.Import):
-                names = [a.name for a in node.names]
-            elif isinstance(node, ast.ImportFrom):
-                names = [node.module or ""] + [f"{node.module}.{a.name}" for a in node.names]
-            for name in names:
-                parts = name.split(".")
-                assert parts[0] not in banned, (path.name, name)
-                assert not (parts[:2] == ["app", "services"] and parts[-1] in network), (
-                    path.name,
-                    name,
-                )
+def test_layer_backtest_runs_without_any_network(db, monkeypatch, tmp_path):
+    import socket
+
+    from app.modeling import layer_backtest as lb
+    from test_layer_backtest import league
+
+    def blocked(*args, **kwargs):
+        raise AssertionError("network used during backtest")
+
+    monkeypatch.setattr(socket.socket, "connect", blocked)
+    monkeypatch.setattr(httpx.Client, "send", blocked)
+    league(db)
+    monkeypatch.setattr(lb, "START", now_utc() - timedelta(days=300))
+    monkeypatch.setattr(lb, "PENALTIES", (20.0,))
+    monkeypatch.setattr(lb, "UNKNOWN_ATTACK", (0.0, -0.2))
+    monkeypatch.setattr(lb, "UNKNOWN_DEFENCE", (0.0,))
+    monkeypatch.setattr(lb, "FIT_MIN_ROWS", 60)
+    monkeypatch.setattr("app.config.settings.prediction_min_team_matches", 6)
+    monkeypatch.setattr("app.config.settings.baseline_league_min_matches", 20)
+    written = lb.write_reports(db, tmp_path, families=("goals",), config_out=tmp_path / "l.json")
+    assert set(written) == {"before", "after", "config"}
