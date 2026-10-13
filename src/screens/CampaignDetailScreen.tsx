@@ -25,6 +25,7 @@ import {
   isLiveCampaign,
 } from '@/src/lib/campaign';
 import { useUnseenCampaignWin } from '@/src/lib/campaignCelebrate';
+import { campaignDays, dayIsWon } from '@/src/lib/campaign';
 import { color, editorial, layout, space } from '@/src/theme/tokens';
 import { useCatalog } from '@/src/store/catalog';
 import { useSettings } from '@/src/store/settings';
@@ -45,6 +46,7 @@ export default function CampaignDetailScreen() {
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [replaying, setReplaying] = useState(false);
   const campaignId = typeof id === 'string' ? decodeURIComponent(id) : '';
 
   const retry = useCallback(() => {
@@ -95,6 +97,8 @@ export default function CampaignDetailScreen() {
   const live = campaign ? isLiveCampaign(campaign) : false;
   const needsResults = campaign ? campaignNeedsResultRefresh(campaign) : false;
   const { win, dismiss } = useUnseenCampaignWin(live && campaign ? [campaign] : []);
+  const wonDays = campaign ? campaignDays(campaign).filter((item) => dayIsWon(item.status)) : [];
+  const lastWonDay = wonDays.length ? wonDays[wonDays.length - 1] : null;
 
   useEffect(() => {
     if (!needsResults || !isPro || !ready) return undefined;
@@ -164,6 +168,9 @@ export default function CampaignDetailScreen() {
   return (
     <Screen showDemoBanner={false} maxWidth={editorial.columnMax}>
       {win ? <CampaignDayWon campaign={win.campaign} day={win.day} onDone={dismiss} /> : null}
+      {replaying && lastWonDay && campaign ? (
+        <CampaignDayWon campaign={campaign} day={lastWonDay} onDone={() => setReplaying(false)} />
+      ) : null}
       <View style={styles.toolbar}>
         <Pressable
           accessibilityRole="button"
@@ -194,6 +201,13 @@ export default function CampaignDetailScreen() {
         )}
       </View>
 
+      {lastWonDay ? (
+        <Button
+          label="Replay win celebration"
+          variant="secondary"
+          onPress={() => setReplaying(true)}
+        />
+      ) : null}
       <View style={styles.stack}>
         <CampaignDayBoard
           campaign={campaign}

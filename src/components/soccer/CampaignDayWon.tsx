@@ -1,24 +1,33 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Animated,
-  Easing,
-  Modal,
-  Platform,
-  Pressable,
-  StyleSheet,
-  View,
-} from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { createPortal } from 'react-dom';
+import Animated, {
+  Easing,
+  FadeIn,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Burst } from '@/src/components/celebrate/Burst';
+import { CountUp } from '@/src/components/celebrate/CountUp';
 import { Crest } from '@/src/components/ui/Crest';
 import { Icon } from '@/src/components/ui/Icon';
 import { Text } from '@/src/components/ui/Text';
-import { campaignTitle, combinedOdds, parseFixture } from '@/src/lib/campaign';
+import {
+  campaignDays,
+  campaignTitle,
+  combinedOdds,
+  dayIsWon,
+  parseFixture,
+} from '@/src/lib/campaign';
 import { useReducedMotion } from '@/src/lib/reducedMotion';
 import { useCatalog } from '@/src/store/catalog';
-import { color, layout, motion, radius, space, zIndex } from '@/src/theme/tokens';
-import type { Campaign, CampaignDay, CampaignLeg, MatchBundle } from '@/src/types/football';
+import { color, glass, layout, radius, space, zIndex } from '@/src/theme/tokens';
+import type { Campaign, CampaignDay } from '@/src/types/football';
 
 type CampaignDayWonProps = {
   campaign: Campaign;
@@ -27,106 +36,62 @@ type CampaignDayWonProps = {
   onDone: () => void;
 };
 
-const RING = 78;
-const TOPPING_LIMIT = 4;
+const TROPHY = layout.celebrateMark;
+const CREST_LIMIT = 4;
 
 /**
- * Pizza-bake motion on a soccer day: white canvas, outlined circular check,
- * then each leg lands around the plate. Type stays on the design-system scale.
+ * Win celebration. A day win springs a trophy in, bursts confetti, counts the combined
+ * odds up and fills the campaign track. Finishing every day of the campaign runs the same
+ * sequence longer with repeated bursts. Reduced motion shows the result with no particles
+ * and no count-up.
  */
-export function CampaignDayWon({
-  campaign,
-  day,
-  visible = true,
-  onDone,
-}: CampaignDayWonProps) {
+export function CampaignDayWon({ campaign, day, visible = true, onDone }: CampaignDayWonProps) {
   const reduced = useReducedMotion();
-  const [motionReady, setMotionReady] = useState(false);
   const insets = useSafeAreaInsets();
   const { getBundle } = useCatalog();
   const combined = combinedOdds(day);
-  const backdrop = useRef(new Animated.Value(reduced ? 1 : 0)).current;
-  const plate = useRef(new Animated.Value(reduced ? 1 : 0.35)).current;
-  const check = useRef(new Animated.Value(reduced ? 1 : 0)).current;
-  const copy = useRef(new Animated.Value(reduced ? 1 : 0)).current;
-  const toppings = useRef(new Animated.Value(reduced ? 1 : 0)).current;
+  const days = campaignDays(campaign);
+  const wonDays = days.filter((item) => dayIsWon(item.status)).length;
+  const wholeCampaign = days.length > 0 && wonDays === days.length;
+  const [round, setRound] = useState(0);
 
-  const landing = useMemo(
-    () =>
-      day.legs.slice(0, TOPPING_LIMIT).map((leg, index, list) => {
-        const angle = (-90 + (index * 360) / Math.max(list.length, 1)) * (Math.PI / 180);
-        return {
-          leg,
-          x: Math.cos(angle) * RING,
-          y: Math.sin(angle) * RING,
-        };
-      }),
-    [day.legs],
-  );
+  const trophy = useSharedValue(reduced ? 1 : 0);
+  const glow = useSharedValue(reduced ? 0.6 : 0);
+  const fill = useSharedValue(reduced ? wonDays : Math.max(0, wonDays - 1));
 
   useEffect(() => {
-    const timer = setTimeout(() => setMotionReady(true), 40);
-    return () => clearTimeout(timer);
-  }, []);
-
-  useEffect(() => {
-    if (!visible || !motionReady) return undefined;
-    if (reduced) {
+    if (!visible || reduced) {
+      trophy.value = 1;
+      fill.value = wonDays;
       return undefined;
     }
+    trophy.value = 0;
+    glow.value = 0;
+    trophy.value = withDelay(180, withSpring(1, { damping: 7, stiffness: 160 }));
+    glow.value = withDelay(
+      180,
+      withTiming(1, { duration: wholeCampaign ? 1600 : 900, easing: Easing.out(Easing.quad) }),
+    );
+    fill.value = Math.max(0, wonDays - 1);
+    fill.value = withDelay(900, withTiming(wonDays, { duration: 700, easing: Easing.out(Easing.cubic) }));
+    // A whole-campaign win keeps bursting for a few seconds.
+    const timers = wholeCampaign
+      ? [1100, 2300, 3500].map((ms) => setTimeout(() => setRound((value) => value + 1), ms))
+      : [];
+    return () => timers.forEach(clearTimeout);
+  }, [visible, reduced, wholeCampaign, wonDays, trophy, glow, fill]);
 
-    backdrop.setValue(0);
-    plate.setValue(0.35);
-    check.setValue(0);
-    copy.setValue(0);
-    toppings.setValue(0);
+  const trophyStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: 0.3 + 0.7 * trophy.value }, { rotate: `${(1 - trophy.value) * -18}deg` }],
+    opacity: Math.min(1, trophy.value * 2),
+  }));
+  const glowStyle = useAnimatedStyle(() => ({
+    opacity: glow.value * 0.9,
+    transform: [{ scale: 0.8 + glow.value * (wholeCampaign ? 1.5 : 1.0) }],
+  }));
 
-    const sequence = Animated.sequence([
-      Animated.timing(backdrop, {
-        toValue: 1,
-        duration: motion.selection,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.parallel([
-        Animated.spring(plate, {
-          toValue: 1,
-          friction: 5,
-          tension: 130,
-          useNativeDriver: true,
-        }),
-        Animated.spring(check, {
-          toValue: 1,
-          friction: 5,
-          tension: 150,
-          delay: motion.stagger,
-          useNativeDriver: true,
-        }),
-        Animated.spring(toppings, {
-          toValue: 1,
-          friction: 5,
-          tension: 140,
-          delay: motion.selection,
-          useNativeDriver: true,
-        }),
-        Animated.timing(copy, {
-          toValue: 1,
-          duration: motion.sheet,
-          delay: motion.selection + motion.stagger,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-      ]),
-    ]);
-
-    sequence.start();
-
-    return () => {
-      sequence.stop();
-    };
-  }, [backdrop, check, copy, motionReady, plate, reduced, toppings, visible]);
-
-  const title = `Day ${day.dayIndex} won`;
+  const landing = useMemo(() => day.legs.slice(0, CREST_LIMIT), [day.legs]);
+  const title = wholeCampaign ? 'Campaign complete' : `Day ${day.dayIndex} won`;
   const oddsLabel =
     combined != null ? `Combined decimal odds ${combined.toFixed(2)}` : campaignTitle(campaign);
 
@@ -140,66 +105,65 @@ export function CampaignDayWon({
         styles.frame,
         { paddingTop: insets.top + space[24], paddingBottom: insets.bottom + space[24] },
       ]}>
-      <Animated.View pointerEvents="none" style={[styles.backdrop, { opacity: backdrop }]} />
-      <Animated.View pointerEvents="none" style={[styles.stage, { opacity: backdrop }]}>
-        <View style={styles.plateWrap}>
-          {landing.map((item, index) => (
-            <Topping
-              key={`${item.leg.matchId}-${item.leg.dayIndex}`}
-              progress={toppings}
-              index={index}
-              x={item.x}
-              y={item.y}
-              leg={item.leg}
-              getBundle={getBundle}
-            />
-          ))}
-          <Animated.View
-            style={[
-              styles.plate,
-              {
-                transform: [
-                  {
-                    scale: plate.interpolate({
-                      inputRange: [0.35, 1],
-                      outputRange: [0.72, 1],
-                    }),
-                  },
-                ],
-              },
-            ]}>
-            <Animated.View style={{ transform: [{ scale: check }] }}>
-              <Icon name="successFilled" color={color.accent.primary} size={layout.iconNav} />
-            </Animated.View>
+      <Animated.View entering={FadeIn.duration(reduced ? 0 : 220)} pointerEvents="none" style={styles.backdrop} />
+      <View style={styles.stage}>
+        <View style={styles.trophyWrap}>
+          <Animated.View pointerEvents="none" style={[styles.glow, glowStyle]} />
+          <Burst
+            playKey={`${campaign.id}-${day.dayIndex}-${round}`}
+            count={wholeCampaign ? 64 : 42}
+            radius={wholeCampaign ? 220 : 160}
+            delay={wholeCampaign && round > 0 ? 0 : 260}
+          />
+          <Animated.View style={[styles.trophy, trophyStyle]}>
+            <Icon name={wholeCampaign ? 'trophy' : 'successFilled'} color={color.accent.primary} size={56} />
           </Animated.View>
         </View>
-        <Animated.View
-          style={{
-            opacity: copy,
-            transform: [
-              {
-                translateY: copy.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [12, 0],
-                }),
-              },
-            ],
-          }}>
-          <View style={styles.copy}>
-            <Text variant="h1" style={styles.center}>
-              {title}
-            </Text>
-            {combined != null ? (
-              <Text variant="score" tone="accent" style={styles.center} accessibilityLabel={oddsLabel}>
-                {combined.toFixed(2)}
-              </Text>
-            ) : null}
-            <Text variant="bodySmall" tone="secondary" style={styles.center}>
-              All legs settled. The next day is a new combination, not a guarantee.
-            </Text>
-          </View>
-        </Animated.View>
-      </Animated.View>
+
+        <View style={styles.crests}>
+          {landing.map((leg, index) => {
+            const bundle = getBundle(leg.matchId);
+            const parsed = parseFixture(leg.label);
+            return (
+              <Animated.View
+                key={`${leg.matchId}-${leg.dayIndex}`}
+                entering={FadeIn.delay(reduced ? 0 : 500 + index * 120).duration(reduced ? 0 : 260)}
+                style={styles.crestPair}>
+                <Crest name={bundle?.match.home.name ?? parsed.home} uri={bundle?.match.home.crestUrl} size={layout.crestCard} />
+                <View style={styles.crestAway}>
+                  <Crest name={bundle?.match.away.name ?? parsed.away} uri={bundle?.match.away.crestUrl} size={layout.crestCard} />
+                </View>
+              </Animated.View>
+            );
+          })}
+        </View>
+
+        <Text accessibilityRole="header" variant="h1" style={styles.center}>
+          {title}
+        </Text>
+        {combined != null ? (
+          <CountUp
+            to={combined}
+            delay={reduced ? 0 : 450}
+            playKey={`${campaign.id}-${day.dayIndex}`}
+            variant="display"
+            tone="accent"
+            style={styles.center}
+            accessibilityLabel={oddsLabel}
+          />
+        ) : null}
+
+        <TrackFill total={days.length} won={wonDays} progress={fill} />
+
+        <Text variant="bodySmall" tone="secondary" style={styles.center}>
+          {wholeCampaign
+            ? 'Every day of this campaign settled as a win. Past results are not a promise about the next campaign.'
+            : 'All legs settled. The next day is a new combination, not a guarantee.'}
+        </Text>
+        <Text variant="caption" tone="muted" style={styles.center}>
+          Tap anywhere to continue
+        </Text>
+      </View>
     </Pressable>
   );
 
@@ -221,78 +185,31 @@ export function CampaignDayWon({
   );
 }
 
-function Topping({
-  progress,
-  index,
-  x,
-  y,
-  leg,
-  getBundle,
-}: {
-  progress: Animated.Value;
-  index: number;
-  x: number;
-  y: number;
-  leg: CampaignLeg;
-  getBundle: (id: string) => MatchBundle | undefined;
-}) {
-  const bundle = getBundle(leg.matchId);
-  const parsed = parseFixture(leg.label);
-  const home = bundle?.match.home.name ?? parsed.home;
-  const away = bundle?.match.away.name ?? parsed.away;
-  const start = Math.min(0.15 * index, 0.45);
+/** One segment per campaign day; won segments fill mint as the sequence reaches them. */
+function TrackFill({ total, won, progress }: { total: number; won: number; progress: ReturnType<typeof useSharedValue<number>> }) {
+  const segments = Math.min(Math.max(total, 1), 30);
   return (
-    <Animated.View
-      style={[
-        styles.topping,
-        {
-          opacity: progress.interpolate({
-            inputRange: [start, Math.min(start + 0.35, 1)],
-            outputRange: [0, 1],
-            extrapolate: 'clamp',
-          }),
-          transform: [
-            {
-              translateX: progress.interpolate({
-                inputRange: [start, 1],
-                outputRange: [x * 1.55, x],
-                extrapolate: 'clamp',
-              }),
-            },
-            {
-              translateY: progress.interpolate({
-                inputRange: [start, 1],
-                outputRange: [y * 1.55 - 20, y],
-                extrapolate: 'clamp',
-              }),
-            },
-            {
-              scale: progress.interpolate({
-                inputRange: [start, Math.min(start + 0.55, 1), 1],
-                outputRange: [0.45, 1.12, 1],
-                extrapolate: 'clamp',
-              }),
-            },
-          ],
-        },
-      ]}>
-      <Crest name={home} uri={bundle?.match.home.crestUrl} size={layout.crestCard} />
-      <View style={styles.toppingAway}>
-        <Crest name={away} uri={bundle?.match.away.crestUrl} size={layout.crestCard} />
-      </View>
-    </Animated.View>
+    <View style={styles.track} accessibilityLabel={`${won} of ${total} days won`} accessible>
+      {Array.from({ length: segments }, (_, index) => (
+        <Segment key={index} index={index} progress={progress} />
+      ))}
+    </View>
+  );
+}
+
+function Segment({ index, progress }: { index: number; progress: ReturnType<typeof useSharedValue<number>> }) {
+  const style = useAnimatedStyle(() => ({
+    width: `${Math.max(0, Math.min(1, progress.value - index)) * 100}%` as `${number}%`,
+  }));
+  return (
+    <View style={styles.segment}>
+      <Animated.View style={[styles.segmentFill, style]} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  webLayer: {
-    bottom: 0,
-    left: 0,
-    position: 'fixed' as const,
-    right: 0,
-    top: 0,
-    zIndex: 80,
-  },
+  webLayer: { bottom: 0, left: 0, position: 'fixed' as const, right: 0, top: 0, zIndex: 80 },
   frame: {
     alignItems: 'center',
     flex: 1,
@@ -301,45 +218,37 @@ const styles = StyleSheet.create({
     paddingHorizontal: space[24],
     zIndex: zIndex.dialog,
   },
-  backdrop: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: color.bg.canvas,
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: glass.scrim },
+  stage: { alignItems: 'center', gap: space[16], maxWidth: 380, width: '100%' },
+  trophyWrap: { alignItems: 'center', height: TROPHY + space[32], justifyContent: 'center', width: TROPHY + space[32] },
+  glow: {
+    backgroundColor: glass.win,
+    borderRadius: radius.pill,
+    height: TROPHY + space[24],
+    position: 'absolute',
+    width: TROPHY + space[24],
   },
-  stage: {
-    alignItems: 'center',
-    gap: space[24],
-    maxWidth: 360,
-    width: '100%',
-  },
-  plateWrap: {
-    alignItems: 'center',
-    height: layout.celebrateMark + space[64],
-    justifyContent: 'center',
-    overflow: 'visible',
-    width: layout.celebrateMark + space[64],
-  },
-  plate: {
+  trophy: {
     alignItems: 'center',
     backgroundColor: color.bg.surface,
     borderColor: color.accent.primary,
     borderRadius: radius.pill,
     borderWidth: 3,
-    height: layout.celebrateMark,
+    height: TROPHY,
     justifyContent: 'center',
-    width: layout.celebrateMark,
+    width: TROPHY,
   },
-  topping: {
-    alignItems: 'center',
-    position: 'absolute',
+  crests: { flexDirection: 'row', flexWrap: 'wrap', gap: space[12], justifyContent: 'center' },
+  crestPair: { alignItems: 'center' },
+  crestAway: { marginTop: -space[12] },
+  center: { textAlign: 'center' },
+  track: { flexDirection: 'row', gap: space[4], width: '100%' },
+  segment: {
+    backgroundColor: glass.fillStrong,
+    borderRadius: radius.pill,
+    flex: 1,
+    height: 8,
+    overflow: 'hidden',
   },
-  toppingAway: {
-    marginTop: -space[12],
-  },
-  copy: {
-    alignItems: 'center',
-    gap: space[8],
-  },
-  center: {
-    textAlign: 'center',
-  },
+  segmentFill: { backgroundColor: color.accent.primary, borderRadius: radius.pill, height: 8 },
 });

@@ -71,6 +71,15 @@ export function CampaignComposer({ timeZone, plain = false, onCreated }: Campaig
     return [...seen.entries()].map(([id, name]) => ({ id, name }));
   }, [upcoming]);
   const pinnable = upcoming
+    .filter(({ match }, index, list) => {
+      // The catalog can list one fixture under two ids; show it once.
+      const key = `${match.home.name}|${match.away.name}|${match.kickoffUtc}`;
+      return (
+        list.findIndex(
+          (other) => `${other.match.home.name}|${other.match.away.name}|${other.match.kickoffUtc}` === key,
+        ) === index
+      );
+    })
     .filter(({ match }) => !competitions.length || competitions.includes(match.competition.id))
     .slice(0, MAX_PINNABLE);
 
@@ -233,15 +242,29 @@ export function CampaignComposer({ timeZone, plain = false, onCreated }: Campaig
           <Text variant="caption" tone="muted">
             Pin matches to build only from them. If they cannot reach your target you will be told.
           </Text>
-          <View style={styles.chips}>
-            {pinnable.map(({ match }) => (
-              <FilterChip
-                key={match.id}
-                label={`${match.home.name} v ${match.away.name} · ${formatTime(match.kickoffUtc, timeZone)}`}
-                selected={pinned.includes(match.id)}
-                onPress={() => setPinned(toggle(pinned, match.id))}
-              />
-            ))}
+          <View style={styles.pinList}>
+            {pinnable.map(({ match }) => {
+              const on = pinned.includes(match.id);
+              return (
+                <Pressable
+                  key={match.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: on }}
+                  accessibilityLabel={`${match.home.name} versus ${match.away.name}`}
+                  onPress={() => setPinned(toggle(pinned, match.id))}
+                  style={[styles.pin, on && styles.pinOn]}>
+                  <View style={styles.flex}>
+                    <Text variant="bodySmall" numberOfLines={2}>
+                      {match.home.name} v {match.away.name}
+                    </Text>
+                    <Text variant="caption" tone="muted">
+                      {match.competition.name} · {formatTime(match.kickoffUtc, timeZone)}
+                    </Text>
+                  </View>
+                  {on ? <Icon name="check" size={layout.iconControl} color={color.accent.primary} /> : null}
+                </Pressable>
+              );
+            })}
           </View>
         </>
       ) : null}
@@ -388,6 +411,20 @@ const styles = StyleSheet.create({
   stepValue: { color: color.text.primary, fontSize: 18, minWidth: 80, textAlign: 'center' },
   switchRow: { alignItems: 'center', flexDirection: 'row', gap: space[12] },
   flex: { flex: 1 },
+  pinList: { gap: space[8] },
+  pin: {
+    alignItems: 'center',
+    backgroundColor: glass.fill,
+    borderColor: glass.border,
+    borderRadius: radius.card,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: space[8],
+    minHeight: layout.touch,
+    paddingHorizontal: space[12],
+    paddingVertical: space[8],
+  },
+  pinOn: { borderColor: color.accent.primary },
   preview: { gap: space[8] },
   gap: { gap: space[8] },
   slipHead: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },

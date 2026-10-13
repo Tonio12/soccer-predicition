@@ -2,6 +2,7 @@ import { displayTeamName } from '@/src/lib/teamNames';
 import { useRouter } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { TickPop } from '@/src/components/celebrate/TickPop';
 import { Crest } from '@/src/components/ui/Crest';
 import { Icon } from '@/src/components/ui/Icon';
 import { Text } from '@/src/components/ui/Text';
@@ -54,9 +55,12 @@ export function CampaignLegRow({ leg, book }: CampaignLegRowProps) {
                 {leg.fairOdds.toFixed(2)}
               </Text>
             </View>
-            <Text variant="caption" tone={legStatusTone(leg.status)}>
-              {legStatusCopy(leg.status)}
-            </Text>
+            <View style={styles.statusRow}>
+              {leg.status === 'won' ? <TickPop /> : null}
+              <Text variant="caption" tone={legStatusTone(leg.status)}>
+                {legStatusCopy(leg.status)}
+              </Text>
+            </View>
           </View>
         <Icon name="chevron" color={color.text.muted} size={layout.iconControl} />
       </View>
@@ -96,6 +100,11 @@ const styles = StyleSheet.create({
   price: {
     alignItems: 'flex-end',
     gap: space[4],
+  },
+  statusRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: space[8],
   },
   odds: {
     backgroundColor: color.accent.subtle,

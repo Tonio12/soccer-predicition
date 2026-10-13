@@ -48,7 +48,7 @@ export const glass = {
   fill: 'rgba(255,255,255,0.06)',
   fillStrong: 'rgba(255,255,255,0.10)',
   border: 'rgba(255,255,255,0.12)',
-  scrim: 'rgba(5,11,12,0.72)',
+  scrim: 'rgba(5,11,12,0.92)',
   win: 'rgba(63,211,192,0.16)',
 } as const;
 
