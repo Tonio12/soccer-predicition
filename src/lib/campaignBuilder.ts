@@ -13,7 +13,7 @@ export const COPY = {
   toggleHint:
     "These markets don't have enough past results to test properly, so their probabilities are rough. Off by default.",
   valuePasses: 'Good value at this price',
-  valueFails: 'Not good value at this price',
+  valueFails: 'No clear value at this price',
 } as const;
 
 export const QUICK_TARGETS = [1.5, 1.8, 2, 2.5, 3, 5, 10];

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import { useRefresh } from '@/src/hooks/useRefresh';
+import { BestPicksScreen } from '@/src/screens/BestPicksScreen';
 
 import { DateStrip } from '@/src/components/soccer/DateStrip';
 import { MatchCard } from '@/src/components/soccer/MatchCard';
@@ -29,7 +30,7 @@ import type { MatchStatus } from '@/src/types/football';
 const FIXTURE_STATUSES: MatchStatus[] = ['scheduled', 'live', 'postponed'];
 const RESULT_STATUSES: MatchStatus[] = ['finished', 'cancelled'];
 
-export default function MatchesScreen() {
+function AllMatches({ onBest }: { onBest: () => void }) {
   const { bundles, loading, error, reload, offline, refresh: refreshCatalog } = useCatalog();
   const { refreshing, refresh } = useRefresh(refreshCatalog);
   const { timeZone } = useSettings();
@@ -80,6 +81,9 @@ export default function MatchesScreen() {
       maxWidth={editorial.columnMax}
       headerRight={
         <View style={styles.headerRight}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Show best picks" onPress={onBest} style={styles.headerIcon}>
+            <Icon name="trophy" color={color.accent.primary} size={layout.iconNav} />
+          </Pressable>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={searchOpen ? 'Hide search' : 'Search matches'}
@@ -381,3 +385,14 @@ const styles = StyleSheet.create({
     gap: space[8],
   },
 });
+
+
+/** Picks opens on today's ranked best pick per match; all fixtures are one tap away. */
+export default function PicksTab() {
+  const [mode, setMode] = useState<'best' | 'all'>('best');
+  return mode === 'best' ? (
+    <BestPicksScreen onAll={() => setMode('all')} />
+  ) : (
+    <AllMatches onBest={() => setMode('best')} />
+  );
+}

@@ -36,6 +36,10 @@ type CampaignComposerProps = {
   onClose: () => void;
   timeZone: string;
   onCreated: (campaign: Campaign) => void;
+  /** Opens with this target (for example from a ready-made slip). */
+  initialTarget?: string;
+  /** Today's achievable targets, shown as quick picks ahead of the fixed ones. */
+  suggestions?: Array<{ label: string; value: number }>;
 };
 
 const MAX_PINNABLE = 8;
@@ -62,10 +66,20 @@ type PreviewState =
  * matches, preview. The Start button is pinned under the scroll area. Markets and leagues
  * render at once from static lists; only the preview and the match pins wait for data.
  */
-export function CampaignComposer({ visible, onClose, timeZone, onCreated }: CampaignComposerProps) {
+export function CampaignComposer({
+  visible,
+  onClose,
+  timeZone,
+  onCreated,
+  initialTarget,
+  suggestions = [],
+}: CampaignComposerProps) {
   const { showToast } = useToast();
   const { bundles, loading: catalogLoading } = useCatalog();
-  const [targetText, setTargetText] = useState('2.00');
+  const [targetText, setTargetText] = useState(initialTarget ?? '2.00');
+  useEffect(() => {
+    if (initialTarget) setTargetText(initialTarget);
+  }, [initialTarget]);
   const [days, setDays] = useState(7);
   const [markets, setMarkets] = useState<MarketFamily[]>([]);
   const [competitions, setCompetitions] = useState<string[]>([]);
@@ -220,6 +234,23 @@ export function CampaignComposer({ visible, onClose, timeZone, onCreated }: Camp
           Allowed range {MIN_TARGET.toFixed(2)} to {MAX_TARGET.toFixed(2)}. Quick picks are
           shortcuts, not limits.
         </Text>
+        {suggestions.length ? (
+          <>
+            <Text variant="caption" tone="muted">
+              Achievable today, from the ready-made slips:
+            </Text>
+            <View style={styles.chips}>
+              {suggestions.map((item) => (
+                <FilterChip
+                  key={item.label}
+                  label={`${item.label} ${item.value.toFixed(2)}`}
+                  selected={parsed.value === item.value}
+                  onPress={() => setTargetText(item.value.toFixed(2))}
+                />
+              ))}
+            </View>
+          </>
+        ) : null}
         <View style={styles.chips}>
           {QUICK_TARGETS.map((value) => (
             <FilterChip
@@ -348,7 +379,7 @@ export function CampaignComposer({ visible, onClose, timeZone, onCreated }: Camp
           blocked={Boolean(blockReason)}
           target={parsed.value}
           onRetry={() => setRetry((value) => value + 1)}
-          onIncludeEarly={() => setIncludeEarly(true)}
+          onUseTarget={(value) => setTargetText(value.toFixed(2))}
         />
       </View>
     </Sheet>
@@ -380,13 +411,13 @@ function PreviewPanel({
   blocked,
   target,
   onRetry,
-  onIncludeEarly,
+  onUseTarget,
 }: {
   state: PreviewState;
   blocked: boolean;
   target: number | null;
   onRetry: () => void;
-  onIncludeEarly: () => void;
+  onUseTarget: (value: number) => void;
 }) {
   const shown =
     state.kind === 'ready' ? state.preview : state.kind === 'loading' ? state.previous : undefined;
@@ -416,19 +447,25 @@ function PreviewPanel({
           <StatusChip label={`Can't reach ${target?.toFixed(2)} from these choices`} tone="warn" />
           <Text tone="secondary">{shown.message}</Text>
           <FunnelLines funnel={shown.funnel} />
-          {shown.withEarlyEstimates?.feasible && shown.withEarlyEstimates.slip ? (
+          {shown.closest ? (
             <View style={styles.option}>
-              <StatusChip label={`With early estimates: ${shown.withEarlyEstimates.slip.combinedOdds.toFixed(2)}`} tone="warn" />
-              {shown.withEarlyEstimates.slip.legs.map((leg) => (
+              <StatusChip
+                label={`Closest we can build: ${shown.closest.combinedOdds.toFixed(2)}`}
+                tone="neutral"
+              />
+              {shown.closest.legs.map((leg) => (
                 <Text key={`${leg.matchId}-${leg.market}-${leg.selection}`} variant="bodySmall" numberOfLines={2}>
-                  {leg.label} · {leg.odds.toFixed(2)}
+                  {leg.label} · {leg.odds.toFixed(2)} · {leg.validated ? COPY.tested : COPY.early}
                 </Text>
               ))}
               <Text variant="caption" tone="muted">
-                {COPY.early}: {COPY.earlyHint}. Chance all legs win is about{' '}
-                {Math.round(shown.withEarlyEstimates.slip.jointProbability * 100)}%.
+                Chance all legs win is about {Math.round(shown.closest.jointProbability * 100)}% (estimate).
               </Text>
-              <Button label="Include early estimates" variant="secondary" onPress={onIncludeEarly} />
+              <Button
+                label={`Use ${shown.closest.combinedOdds.toFixed(2)} as my target`}
+                variant="secondary"
+                onPress={() => onUseTarget(shown.closest!.combinedOdds)}
+              />
             </View>
           ) : null}
           <Text variant="caption" tone="muted">

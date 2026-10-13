@@ -144,6 +144,65 @@ export async function fetchCatalog(signal?: AbortSignal, timeZone = 'UTC'): Prom
   return response.json();
 }
 
+export type BoardPick = {
+  match_id: string;
+  label: string;
+  home: string;
+  away: string;
+  competition_id: string;
+  competition: string;
+  kickoff_utc: string;
+  market: string;
+  family: string;
+  selection: string;
+  pick: string;
+  book: string;
+  odds: number;
+  probability: number;
+  lower: number | null;
+  tested: boolean;
+  enough_data: boolean;
+  good_value: boolean;
+  edge: number;
+  score: number;
+  confidence: 'high' | 'medium' | 'low';
+};
+
+export type BoardSlip = {
+  name: string;
+  targetOdds: number;
+  combinedOdds?: number;
+  jointProbability?: number;
+  book?: string;
+  onTarget?: boolean;
+  offTargetPercent?: number;
+  includesEarlyEstimates?: boolean;
+  legs?: BoardPick[];
+  reason: string | null;
+};
+
+export type Board = {
+  generatedAt: string;
+  windowHours: number;
+  matches: number;
+  matchesWithPrice: number;
+  duplicatesMerged: number;
+  picks: BoardPick[];
+  slips: BoardSlip[];
+  pricesNewestAgeMinutes: number | null;
+  pricesStale: boolean;
+  note: string;
+};
+
+export async function fetchBoard(signal?: AbortSignal, timeZone = 'UTC'): Promise<Board> {
+  const params = new URLSearchParams({ timeZone });
+  const response = await request(`/v1/board?${params.toString()}`, {
+    signal,
+    label: 'Board request',
+  });
+  return response.json();
+}
+
 export async function fetchMatch(id: string, signal?: AbortSignal) {
   const response = await request(`/v1/matches/${encodeURIComponent(id)}`, {
     signal,
@@ -225,10 +284,7 @@ export type CampaignPreview = {
     passingMatches: number;
     earlyEstimatesAvailable: number;
   };
-  withEarlyEstimates?: {
-    feasible: boolean;
-    slip: CampaignPreviewSlip | null;
-  } | null;
+  closest?: (CampaignPreviewSlip & { onTarget?: boolean; offTargetPercent?: number }) | null;
   slips: CampaignPreviewSlip[];
 };
 

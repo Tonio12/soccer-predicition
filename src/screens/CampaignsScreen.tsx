@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 
 import { deleteCampaign, fetchCampaigns, isAbortError } from '@/src/api/client';
 import { CampaignComposer } from '@/src/components/soccer/CampaignComposer';
@@ -15,6 +15,7 @@ import { CampaignCardSkeleton } from '@/src/components/ui/Skeleton';
 import { SwipeToRemove } from '@/src/components/ui/SwipeToRemove';
 import { Text } from '@/src/components/ui/Text';
 import { useToast } from '@/src/components/ui/Toast';
+import { useBoard } from '@/src/hooks/useBoard';
 import { campaignTitle, isLiveCampaign } from '@/src/lib/campaign';
 import { color, editorial, layout, radius, space } from '@/src/theme/tokens';
 import { useCatalog } from '@/src/store/catalog';
@@ -31,6 +32,15 @@ export default function CampaignsScreen() {
   const [nonce, setNonce] = useState(0);
   const [tab, setTab] = useState<'active' | 'history'>('active');
   const [composerOpen, setComposerOpen] = useState(false);
+  const { target: presetTarget } = useLocalSearchParams<{ target?: string }>();
+  const { board } = useBoard();
+  const suggestions = (board?.slips ?? [])
+    .filter((slip) => slip.combinedOdds)
+    .map((slip) => ({ label: slip.name, value: Math.round((slip.combinedOdds ?? 0) * 100) / 100 }));
+  // Arriving from a ready-made slip opens the builder with that target.
+  useEffect(() => {
+    if (presetTarget) setComposerOpen(true);
+  }, [presetTarget]);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const loadedOnce = useRef(false);
 
@@ -212,6 +222,8 @@ export default function CampaignsScreen() {
           )}
           <CampaignComposer
             visible={composerOpen}
+            initialTarget={typeof presetTarget === 'string' ? presetTarget : undefined}
+            suggestions={suggestions}
             onClose={() => setComposerOpen(false)}
             timeZone={timeZone}
             onCreated={() => {
