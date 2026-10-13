@@ -4,6 +4,7 @@ import math
 from datetime import timedelta
 
 import httpx
+from sqlalchemy import func
 
 from app.config import settings
 from app.models import (
@@ -178,6 +179,18 @@ def ingest_statistics(db, limit=None, match_ids=None, max_requests=None, force=F
         )
         if len(row.coverage) == 2
     }
+    # Final statistics for a played match never change: both sides already stored
+    # means there is nothing to buy.
+    candidate_ids = [m.id for m in matches]
+    for start in range(0, len(candidate_ids), 500):
+        complete |= {
+            row[0]
+            for row in db.query(StatObservation.match_id)
+            .filter(StatObservation.match_id.in_(candidate_ids[start : start + 500]))
+            .group_by(StatObservation.match_id)
+            .having(func.count(func.distinct(StatObservation.team_id)) >= 2)
+            .all()
+        }
     recent_attempts = {
         attempt.key: attempt
         for attempt in db.query(IngestionAttempt).filter(

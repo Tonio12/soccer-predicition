@@ -4,7 +4,7 @@ import time
 from datetime import timedelta
 
 import httpx
-from sqlalchemy import text
+from sqlalchemy import func, text
 
 from app.config import settings
 from app.models import LIVE_PROVIDERS, Match, StatisticsJob, StatPayload
@@ -143,7 +143,22 @@ def run_batch(db, max_requests=100):
         match_ids=[j.match_id for j in jobs],
         max_requests=min(max_requests, remaining),
     )
+    from app.models import StatObservation
+
+    stored_both = {
+        row[0]
+        for row in db.query(StatObservation.match_id)
+        .filter(StatObservation.match_id.in_([j.match_id for j in jobs]))
+        .group_by(StatObservation.match_id)
+        .having(func.count(func.distinct(StatObservation.team_id)) >= 2)
+        .all()
+    }
     for job in jobs:
+        if job.match_id in stored_both:
+            job.state = "collected"
+            job.outcome = "statistics_stored"
+            job.next_attempt = at + timedelta(days=settings.statistics_no_data_retry_days)
+            continue
         evidence = (
             db.query(StatPayload)
             .filter_by(match_id=job.match_id, schema_version=SCHEMA_VERSION)

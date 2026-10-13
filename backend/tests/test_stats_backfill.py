@@ -60,3 +60,27 @@ def test_existing_live_jobs_are_never_pushed_back(db):
     db.commit()
     enqueue_backfill(db, TOP_FLIGHT)
     assert db.get(StatisticsJob, "live").priority == 0
+
+
+def test_stored_matches_are_not_requested_again(db, monkeypatch):
+    from app.services import statistics_feed as feed
+
+    add_match(db, "have", "epl", 10)
+    for team in ("h", "a"):
+        db.add(StatObservation(match_id="have", team_id=team, available_at=now_utc(),
+                               source="x", period="full", values={"corners": 5}, is_demo=False))
+    db.commit()
+    monkeypatch.setattr("app.config.settings.api_football_key", "test")
+    class NoCalls:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def get(self, *args, **kwargs):
+            raise AssertionError("statistics requested for a stored match")
+
+    monkeypatch.setattr(feed, "cached_client", lambda *a, **k: NoCalls())
+    result = feed.ingest_statistics(db, match_ids=["have"], max_requests=10)
+    assert result["requests"] == 0
