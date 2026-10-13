@@ -183,6 +183,26 @@ export async function fetchSportyBetCode(
   return response.json();
 }
 
+export type CampaignPreviewSlip = {
+  day: string;
+  book: string;
+  combinedOdds: number;
+  jointProbability: number;
+  legs: Array<{
+    matchId: string;
+    label: string;
+    market: string;
+    family: string;
+    selection: string;
+    book: string;
+    odds: number;
+    probability: number;
+    probabilityLower: number | null;
+    validated: boolean;
+    valuePasses: boolean;
+  }>;
+};
+
 export type CampaignPreview = {
   feasible: boolean;
   message: string | null;
@@ -195,25 +215,21 @@ export type CampaignPreview = {
   pricesNewestAt?: string | null;
   pricesNewestAgeMinutes?: number | null;
   pricesStale?: boolean;
-  slips: Array<{
+  funnel?: {
     day: string;
-    book: string;
-    combinedOdds: number;
-    jointProbability: number;
-    legs: Array<{
-      matchId: string;
-      label: string;
-      market: string;
-      family: string;
-      selection: string;
-      book: string;
-      odds: number;
-      probability: number;
-      probabilityLower: number | null;
-      validated: boolean;
-      valuePasses: boolean;
-    }>;
-  }>;
+    matches: number;
+    matchesWithFreshPrice: number;
+    pricesChecked: number;
+    removed: Array<{ rule: string; label: string; count: number }>;
+    passing: number;
+    passingMatches: number;
+    earlyEstimatesAvailable: number;
+  };
+  withEarlyEstimates?: {
+    feasible: boolean;
+    slip: CampaignPreviewSlip | null;
+  } | null;
+  slips: CampaignPreviewSlip[];
 };
 
 export async function previewCampaign(

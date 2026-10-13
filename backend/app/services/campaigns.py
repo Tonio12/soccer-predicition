@@ -183,7 +183,7 @@ def _selection_label(match: Match, market: str, selection: str) -> str:
     return f"{home} vs {away} · {_pick_name(match, market, selection)}"
 
 
-_pool_cache: dict[str, tuple[float, list[SlipPick]]] = {}
+_pool_cache: dict[str, tuple[float, list[SlipPick], dict]] = {}
 
 
 def clear_candidate_cache() -> None:
@@ -211,6 +211,20 @@ def warm_candidate_cache(db: Session, hours: int = 72) -> int:
     return len(matches)
 
 
+def _pool_for(db: Session, match: Match) -> tuple[list[SlipPick], dict]:
+    """The rule-independent pool and its per-gate counts, from cache when fresh."""
+    now = time.monotonic()
+    entry = _pool_cache.get(match.id)
+    if entry is None or now - entry[0] > settings.candidate_cache_seconds:
+        counts: dict = {}
+        pool = _match_ranked_picks(
+            db, match, rules=BuildRules(include_unvalidated=True), counts=counts
+        )
+        entry = (now, pool, counts)
+        _pool_cache[match.id] = entry
+    return entry[1], entry[2]
+
+
 def _cached_ranked_picks(
     db: Session, match: Match, limit: int | None, rules: BuildRules
 ) -> list[SlipPick]:
@@ -220,14 +234,7 @@ def _cached_ranked_picks(
     70% floor); the user's market, league and validation choices are applied afterwards,
     exactly as the live path applies them inline.
     """
-    ttl = settings.candidate_cache_seconds
-    now = time.monotonic()
-    entry = _pool_cache.get(match.id)
-    if entry is None or now - entry[0] > ttl:
-        pool = _match_ranked_picks(db, match, rules=BuildRules(include_unvalidated=True))
-        _pool_cache[match.id] = (now, pool)
-    else:
-        pool = entry[1]
+    pool, _ = _pool_for(db, match)
     kept = [
         replace(pick, match=match)
         for pick in pool
@@ -249,10 +256,16 @@ def _match_ranked_picks(
     limit: int | None = None,
     rules: BuildRules | None = None,
     cached: bool = False,
+    counts: dict | None = None,
 ) -> list[SlipPick]:
     rules = rules or BuildRules()
     if cached and settings.candidate_cache_seconds > 0:
         return _cached_ranked_picks(db, match, limit, rules)
+
+    def tally(family: str, key: str, n: int = 1) -> None:
+        if counts is not None:
+            counts[(family, key)] = counts.get((family, key), 0) + n
+
     at = now_utc()
     # A campaign leg needs a recent price; displayed odds may stay non-expiring.
     batches = latest_batches(
@@ -262,9 +275,11 @@ def _match_ranked_picks(
     picks = []
     for (book, market), quotes in batches.items():
         forecast = latest_forecast(db, match.id, market, at)
-        if not forecast:
-            continue
         probe = SlipPick(match, market, "", book, 0.0, 0.0)
+        tally(probe.family, "priced", len(quotes))
+        if not forecast:
+            tally(probe.family, "no_forecast", len(quotes))
+            continue
         if not rules.allows_family(probe.family):
             continue
         validated = bool(forecast.evidence.get("validated", False))
@@ -278,15 +293,20 @@ def _match_ranked_picks(
             continue
         for selection, quote in quotes.items():
             if not MIN_ODDS <= quote.odds <= MAX_ODDS:
+                tally(probe.family, "odds_range")
                 continue
             # Value as well as likelihood: the calibrated lower bound times the price
             # must clear 1 + selection_min_ev.
-            if screen_selection(
+            reason = screen_selection(
                 match, forecast, selection, quote, batches, at, require_value=True
-            ):
+            )
+            if reason:
+                tally(probe.family, "screen:" + reason)
                 continue
             if forecast.calibrated[selection] < MIN_P:
+                tally(probe.family, "min_p")
                 continue
+            tally(probe.family, "passed")
             picks.append(
                 SlipPick(
                     match=match,
@@ -929,6 +949,63 @@ def _unreachable_message(
     )
 
 
+FUNNEL_LABELS = (
+    ("no_forecast", "have no forecast yet"),
+    ("odds_range", "have odds outside 1.05 to 4.00"),
+    ("screen:insufficient_data", "don't have enough past data for that market"),
+    ("screen:insufficient_value", "aren't good value at the price"),
+    ("min_p", "have a model chance below 70%"),
+)
+
+
+def _funnel(db: Session, time_zone: str, day: str, rules: BuildRules) -> dict:
+    """Plain-words account of which rule removed how many priced picks for one day."""
+    matches = [m for m in _scheduled_on_date(db, time_zone, day) if rules.allows_match(m)]
+    totals: dict[str, int] = {}
+    fresh = 0
+    passing: list[SlipPick] = []
+    for match in matches:
+        pool, counts = _pool_for(db, match)
+        seen = False
+        for (family, key), n in counts.items():
+            if not rules.allows_family(family):
+                continue
+            if family in THIN_FAMILIES and not rules.include_unvalidated:
+                key = "early_family" if key != "priced" else key
+            totals[key] = totals.get(key, 0) + n
+            seen = seen or key == "priced"
+        fresh += 1 if seen else 0
+        passing.extend(p for p in pool if rules.allows_family(p.family))
+    other = sum(n for k, n in totals.items() if k.startswith("screen:") and k not in dict(FUNNEL_LABELS))
+    removed = [
+        {"rule": key, "label": label, "count": totals.get(key, 0)}
+        for key, label in FUNNEL_LABELS
+        if totals.get(key, 0)
+    ]
+    if other:
+        removed.append({"rule": "other_checks", "label": "fail other safety checks", "count": other})
+    early_left_out = 0 if rules.include_unvalidated else sum(1 for p in passing if not p.validated)
+    if early_left_out:
+        removed.append(
+            {
+                "rule": "early_estimates",
+                "label": "pass every number test but are early estimates (left out)",
+                "count": early_left_out,
+            }
+        )
+    usable = [p for p in passing if p.validated or rules.include_unvalidated]
+    return {
+        "day": day,
+        "matches": len(matches),
+        "matchesWithFreshPrice": fresh,
+        "pricesChecked": totals.get("priced", 0),
+        "removed": removed,
+        "passing": len(usable),
+        "passingMatches": len({p.match.id for p in usable}),
+        "earlyEstimatesAvailable": early_left_out,
+    }
+
+
 def preview_campaign(
     db: Session,
     target_odds: float,
@@ -963,7 +1040,27 @@ def preview_campaign(
     from app.services.odds_refresher import odds_health
 
     health = odds_health(db)
+    funnel = _funnel(db, time_zone, start, rules)
+    with_early = None
+    if not out_days and not rules.include_unvalidated and funnel["earlyEstimatesAvailable"]:
+        relaxed = replace(rules, include_unvalidated=True)
+        early_day = first_fillable_day(db, time_zone, target, relaxed, cached=True)
+        early_picked = _pick_legs(db, time_zone, early_day, target, relaxed, cached=True)
+        with_early = {
+            "feasible": bool(early_picked),
+            "slip": None
+            if not early_picked
+            else {
+                "day": early_day,
+                "legs": [_leg_preview(p) for p in early_picked],
+                "combinedOdds": round(_product(early_picked), 3),
+                "jointProbability": _joint_p(early_picked),
+                "book": early_picked[0].book,
+            },
+        }
     return {
+        "funnel": funnel,
+        "withEarlyEstimates": with_early,
         "feasible": bool(out_days),
         "slips": out_days,
         "pricesNewestAt": health["newestPriceAt"],

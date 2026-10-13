@@ -51,6 +51,7 @@ export default function MatchesScreen() {
       : dayBundles,
   );
   // Keep global headline ranking; show a league label when the competition changes.
+  const pricedCount = filtered.filter((bundle) => bundle.headlinePick).length;
   const rankedRows = filtered.map((bundle, index) => {
     const previous = index > 0 ? filtered[index - 1] : null;
     const showLeague =
@@ -172,6 +173,13 @@ export default function MatchesScreen() {
               progressBackgroundColor={color.bg.surface}
             />
           }>
+          {filters.view !== 'results' && filtered.length > 0 ? (
+            <Text variant="caption" tone="muted" style={styles.emptyLeague}>
+              {pricedCount === 0
+                ? `No priced picks yet for these ${filtered.length} matches. A pick needs a bookmaker price and a model chance that pass our tests, so each card shows the model's 1X2 lean instead.`
+                : `${pricedCount} of ${filtered.length} matches have a priced pick. The rest show the model's 1X2 lean only.`}
+            </Text>
+          ) : null}
           {filtered.length === 0 ? (
             <Text variant="bodySmall" tone="secondary" style={styles.emptyLeague}>
               No matches in this league on this date.

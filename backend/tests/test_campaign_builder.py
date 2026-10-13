@@ -130,3 +130,32 @@ def test_copy_uses_plain_words_not_validation_jargon(db):
     two_matches(db)
     text = preview_campaign(db, 2.0, 1, "UTC", BuildRules(markets=("btts",)))["message"]
     assert "validated" not in text.lower()
+
+
+def test_preview_funnel_says_which_rule_removed_how_many(db):
+    for mid in ("fa", "fb"):
+        match = fixture(db, mid)
+        prices(db, match)
+        _unvalidated(db, match)
+    db.commit()
+    result = preview_campaign(db, 2.0, 1, "UTC")
+    funnel = result["funnel"]
+    assert funnel["matches"] == 2 and funnel["matchesWithFreshPrice"] == 2
+    assert funnel["pricesChecked"] >= 2
+    early = [r for r in funnel["removed"] if r["rule"] == "early_estimates"]
+    assert early and early[0]["count"] >= 2 and funnel["passing"] == 0
+    # The same picks are on offer with one tap, labelled as early estimates.
+    option = result["withEarlyEstimates"]
+    assert option["feasible"] and not result["feasible"]
+    assert all(not leg["validated"] for leg in option["slip"]["legs"])
+
+
+def test_no_early_estimate_option_when_the_user_already_included_them(db):
+    for mid in ("ga", "gb"):
+        match = fixture(db, mid)
+        prices(db, match)
+        _unvalidated(db, match)
+    db.commit()
+    result = preview_campaign(db, 2.0, 1, "UTC", BuildRules(include_unvalidated=True))
+    assert result["feasible"] and result["withEarlyEstimates"] is None
+    assert result["funnel"]["passing"] >= 2

@@ -348,9 +348,30 @@ export function CampaignComposer({ visible, onClose, timeZone, onCreated }: Camp
           blocked={Boolean(blockReason)}
           target={parsed.value}
           onRetry={() => setRetry((value) => value + 1)}
+          onIncludeEarly={() => setIncludeEarly(true)}
         />
       </View>
     </Sheet>
+  );
+}
+
+function FunnelLines({ funnel }: { funnel?: CampaignPreview['funnel'] }) {
+  if (!funnel) return null;
+  return (
+    <View style={styles.gap}>
+      <Text variant="caption" tone="muted">
+        {funnel.matchesWithFreshPrice} of {funnel.matches} matches on {funnel.day} have a fresh
+        price; {funnel.pricesChecked} prices checked.
+      </Text>
+      {funnel.removed.map((item) => (
+        <Text key={item.rule} variant="caption" tone="muted">
+          • {item.count} {item.label}
+        </Text>
+      ))}
+      <Text variant="caption" tone="muted">
+        • {funnel.passing} picks from {funnel.passingMatches} matches pass everything.
+      </Text>
+    </View>
   );
 }
 
@@ -359,11 +380,13 @@ function PreviewPanel({
   blocked,
   target,
   onRetry,
+  onIncludeEarly,
 }: {
   state: PreviewState;
   blocked: boolean;
   target: number | null;
   onRetry: () => void;
+  onIncludeEarly: () => void;
 }) {
   const shown =
     state.kind === 'ready' ? state.preview : state.kind === 'loading' ? state.previous : undefined;
@@ -392,6 +415,22 @@ function PreviewPanel({
         <View style={styles.gap}>
           <StatusChip label={`Can't reach ${target?.toFixed(2)} from these choices`} tone="warn" />
           <Text tone="secondary">{shown.message}</Text>
+          <FunnelLines funnel={shown.funnel} />
+          {shown.withEarlyEstimates?.feasible && shown.withEarlyEstimates.slip ? (
+            <View style={styles.option}>
+              <StatusChip label={`With early estimates: ${shown.withEarlyEstimates.slip.combinedOdds.toFixed(2)}`} tone="warn" />
+              {shown.withEarlyEstimates.slip.legs.map((leg) => (
+                <Text key={`${leg.matchId}-${leg.market}-${leg.selection}`} variant="bodySmall" numberOfLines={2}>
+                  {leg.label} · {leg.odds.toFixed(2)}
+                </Text>
+              ))}
+              <Text variant="caption" tone="muted">
+                {COPY.early}: {COPY.earlyHint}. Chance all legs win is about{' '}
+                {Math.round(shown.withEarlyEstimates.slip.jointProbability * 100)}%.
+              </Text>
+              <Button label="Include early estimates" variant="secondary" onPress={onIncludeEarly} />
+            </View>
+          ) : null}
           <Text variant="caption" tone="muted">
             Nothing outside your choices is added to reach the target.
           </Text>
@@ -481,6 +520,12 @@ const styles = StyleSheet.create({
   },
   pinOn: { borderColor: color.accent.primary },
   preview: { gap: space[8] },
+  option: {
+    backgroundColor: glass.fill,
+    borderRadius: radius.card,
+    gap: space[8],
+    padding: space[12],
+  },
   gap: { gap: space[8] },
   slipHead: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
   leg: {
