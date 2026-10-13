@@ -22,7 +22,7 @@ import { color, editorial, gradient, layout, radius, space } from '@/src/theme/t
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { campaign, usingDemo, loading, bundles } = useCatalog();
+  const { campaign, usingDemo, loading, bundles, refresh } = useCatalog();
   const { timeZone, favoriteCompetitionIds } = useSettings();
   const { isSaved, toggleSaved } = useSaved();
   const [league, setLeague] = useState<string | null>(null);
@@ -58,7 +58,7 @@ export default function HomeScreen() {
     .slice(0, 5);
 
   return (
-    <Screen showDemoBanner={usingDemo} maxWidth={editorial.columnMax}>
+    <Screen showDemoBanner={usingDemo} maxWidth={editorial.columnMax} onRefresh={refresh}>
       {win ? <CampaignDayWon campaign={win.campaign} day={win.day} onDone={dismiss} /> : null}
       <View style={styles.stack}>
         <View style={styles.headerRow}>

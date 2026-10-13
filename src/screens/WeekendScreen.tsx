@@ -15,7 +15,7 @@ function hasWeekendSlip(board: WeekendBoardData | null): boolean {
 }
 
 export default function WeekendScreen() {
-  const { weekendBoard, loading } = useCatalog();
+  const { weekendBoard, loading, refresh } = useCatalog();
   const ready = hasWeekendSlip(weekendBoard);
 
   return (
@@ -23,6 +23,7 @@ export default function WeekendScreen() {
       title="Weekend"
       subtitle="Saturday, Sunday, and both days. One pick per match, same book, 70% or above."
       showDemoBanner={false}
+      onRefresh={refresh}
       maxWidth={editorial.columnMax}>
       {loading && !weekendBoard ? (
         <Text variant="bodySmall" tone="secondary">

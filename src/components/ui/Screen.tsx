@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { Icon } from '@/src/components/ui/Icon';
+import { useRefresh } from '@/src/hooks/useRefresh';
 import { OfflineBanner } from '@/src/components/ui/OfflineBanner';
 import { Text } from '@/src/components/ui/Text';
 import { FLOATING_BAR_CLEARANCE } from '@/src/components/glass/FloatingTabBar';
@@ -23,6 +25,8 @@ type ScreenProps = {
   onRetry?: () => void;
   scroll?: boolean;
   maxWidth?: number;
+  /** Re-reads this screen's data from our backend; adds pull-to-refresh and a web button. */
+  onRefresh?: () => Promise<unknown> | unknown;
 };
 
 export function Screen({
@@ -36,7 +40,25 @@ export function Screen({
   onRetry,
   scroll = true,
   maxWidth = layout.contentMax,
+  onRefresh,
 }: ScreenProps) {
+  const { refreshing, refresh } = useRefresh(onRefresh ?? (() => undefined));
+  // RefreshControl does nothing in a browser, so the web build gets a visible button.
+  const refreshButton =
+    onRefresh && Platform.OS === 'web' ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={refreshing ? 'Refreshing' : 'Refresh'}
+        disabled={refreshing}
+        onPress={refresh}
+        style={styles.refreshButton}>
+        {refreshing ? (
+          <ActivityIndicator color={color.accent.primary} />
+        ) : (
+          <Icon name="refresh" size={layout.iconNav} color={color.accent.primary} />
+        )}
+      </Pressable>
+    ) : null;
   const { offline, lastUpdated, usingDemo } = useCatalog();
   const { timeZone } = useSettings();
 
@@ -59,6 +81,7 @@ export function Screen({
     <View style={styles.backdrop}>
     <SafeAreaView edges={['top']} style={styles.safe}>
       <View style={[styles.gutter, { maxWidth }]}>
+        {!title && refreshButton ? <View style={styles.refreshRow}>{refreshButton}</View> : null}
         {title ? (
           <View style={styles.header}>
             <View style={styles.titleRow}>
@@ -66,6 +89,7 @@ export function Screen({
                 <Text variant="h1">{title}</Text>
               </View>
               {headerRight}
+              {refreshButton}
             </View>
             {subtitle ? (
               <Text variant="bodySmall" tone="secondary" style={styles.subtitle}>
@@ -75,7 +99,20 @@ export function Screen({
           </View>
         ) : null}
         {scroll ? (
-          <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            showsVerticalScrollIndicator={false}
+            refreshControl={
+              onRefresh ? (
+                <RefreshControl
+                  refreshing={refreshing}
+                  onRefresh={refresh}
+                  tintColor={color.accent.primary}
+                  colors={[color.accent.primary]}
+                  progressBackgroundColor={color.bg.surface}
+                />
+              ) : undefined
+            }>
             {body}
           </ScrollView>
         ) : (
@@ -116,6 +153,13 @@ const styles = StyleSheet.create({
   titleText: {
     flex: 1,
     minWidth: 0,
+  },
+  refreshRow: { alignItems: 'flex-end' },
+  refreshButton: {
+    alignItems: 'center',
+    height: layout.touch,
+    justifyContent: 'center',
+    width: layout.touch,
   },
   subtitle: {
     marginTop: space[4],

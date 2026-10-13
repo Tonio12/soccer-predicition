@@ -22,7 +22,7 @@ import { useSettings } from '@/src/store/settings';
 import type { Campaign } from '@/src/types/football';
 
 export default function CampaignsScreen() {
-  const { usingDemo, reload } = useCatalog();
+  const { usingDemo, reload, refresh: refreshCatalog } = useCatalog();
   const { showToast } = useToast();
   const { timeZone, isPro, ready } = useSettings();
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
@@ -102,6 +102,10 @@ export default function CampaignsScreen() {
       subtitle="Tap a campaign to open its days."
       showDemoBanner={false}
       maxWidth={editorial.columnMax}
+      onRefresh={async () => {
+        const [payload] = await Promise.all([fetchCampaigns(undefined, timeZone), refreshCatalog()]);
+        setCampaigns(payload);
+      }}
       headerRight={
         isPro ? (
           <View style={styles.headerRight}>

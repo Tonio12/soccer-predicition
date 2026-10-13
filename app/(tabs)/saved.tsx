@@ -14,14 +14,14 @@ import { useSettings } from '@/src/store/settings';
 
 export default function SavedScreen() {
   const router = useRouter();
-  const { bundles } = useCatalog();
+  const { bundles, refresh } = useCatalog();
   const { timeZone } = useSettings();
   const { isSaved, toggleSaved } = useSaved();
   const saved = bundles.filter((bundle) => isSaved(bundle.match.id));
   const { upcoming, completed } = sortSaved(saved);
 
   return (
-    <Screen title="Saved" subtitle="Your football shortlist." maxWidth={editorial.columnMax}>
+    <Screen title="Saved" subtitle="Your football shortlist." maxWidth={editorial.columnMax} onRefresh={refresh}>
       {saved.length === 0 ? (
         <EmptyState
           title="No saved predictions yet"

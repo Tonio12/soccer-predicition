@@ -20,6 +20,8 @@ type CatalogContextValue = {
   usingDemo: boolean;
   source: string;
   reload: () => void;
+  /** Re-read from our backend without showing skeletons; rejects on failure. */
+  refresh: () => Promise<void>;
   getBundle: (id: string) => MatchBundle | undefined;
   upsertBundle: (bundle: MatchBundle) => void;
 };
@@ -44,6 +46,21 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
   // The first load happens while the API may still be starting, so it reports
   // failure inline rather than interrupting with a toast.
   const firstLoadDone = useRef(false);
+
+  const applyPayload = useCallback((payload: Awaited<ReturnType<typeof fetchCatalog>>) => {
+    setBundles(payload.bundles.filter(hasVisiblePick));
+    setStakeDouble(payload.stakeDouble ?? null);
+    setCampaign(payload.campaign ?? null);
+    setWeekendBoard(payload.weekendBoard ?? null);
+    setUsingDemo(payload.usingDemo);
+    setSource(payload.source);
+    setLastUpdated(new Date().toISOString());
+    setError(null);
+  }, []);
+
+  const refresh = useCallback(async () => {
+    applyPayload(await fetchCatalog(undefined, timeZone));
+  }, [applyPayload, timeZone]);
 
   const load = useCallback(() => {
     const controller = new AbortController();
@@ -130,10 +147,11 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
       usingDemo,
       source,
       reload: load,
+      refresh,
       getBundle: (id: string) => bundles.find((bundle) => bundle.match.id === id),
       upsertBundle,
     }),
-    [bundles, campaign, error, lastUpdated, load, loading, offline, source, stakeDouble, upsertBundle, usingDemo, weekendBoard],
+    [bundles, campaign, error, lastUpdated, load, refresh, loading, offline, source, stakeDouble, upsertBundle, usingDemo, weekendBoard],
   );
 
   return <CatalogContext.Provider value={value}>{children}</CatalogContext.Provider>;

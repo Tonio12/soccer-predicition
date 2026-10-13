@@ -131,7 +131,15 @@ export default function MatchDetailScreen() {
   );
 
   return (
-    <Screen showDemoBanner={usingDemo} maxWidth={editorial.columnMax}>
+    <Screen
+      showDemoBanner={usingDemo}
+      maxWidth={editorial.columnMax}
+      onRefresh={async () => {
+        if (!id || usingDemo) return;
+        const full = await fetchMatch(id);
+        upsertBundle(full);
+        setBundle(full);
+      }}>
       <View style={styles.toolbar}>
         <Pressable
           accessibilityRole="button"

@@ -166,7 +166,13 @@ export default function CampaignDetailScreen() {
   }
 
   return (
-    <Screen showDemoBanner={false} maxWidth={editorial.columnMax}>
+    <Screen
+      showDemoBanner={false}
+      maxWidth={editorial.columnMax}
+      onRefresh={async () => {
+        const payload = await fetchCampaigns(undefined, timeZone);
+        setCampaign(payload.find((item) => item.id === campaignId) ?? null);
+      }}>
       {win ? <CampaignDayWon campaign={win.campaign} day={win.day} onDone={dismiss} /> : null}
       {replaying && lastWonDay && campaign ? (
         <CampaignDayWon campaign={campaign} day={lastWonDay} onDone={() => setReplaying(false)} />

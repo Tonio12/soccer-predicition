@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+
+import { useRefresh } from '@/src/hooks/useRefresh';
 
 import { DateStrip } from '@/src/components/soccer/DateStrip';
 import { MatchCard } from '@/src/components/soccer/MatchCard';
@@ -28,7 +30,8 @@ const FIXTURE_STATUSES: MatchStatus[] = ['scheduled', 'live', 'postponed'];
 const RESULT_STATUSES: MatchStatus[] = ['finished', 'cancelled'];
 
 export default function MatchesScreen() {
-  const { bundles, loading, error, reload, offline } = useCatalog();
+  const { bundles, loading, error, reload, offline, refresh: refreshCatalog } = useCatalog();
+  const { refreshing, refresh } = useRefresh(refreshCatalog);
   const { timeZone } = useSettings();
   const { isSaved, toggleSaved } = useSaved();
   const filters = useMatchesFilter();
@@ -72,6 +75,7 @@ export default function MatchesScreen() {
       offlineCompact
       onRetry={() => reload()}
       scroll={false}
+      onRefresh={refresh}
       maxWidth={editorial.columnMax}
       headerRight={
         <View style={styles.headerRight}>
@@ -155,7 +159,19 @@ export default function MatchesScreen() {
           action={filtersActive ? <Button label="Reset filters" variant="secondary" onPress={filters.reset} /> : undefined}
         />
       ) : (
-        <ScrollView style={styles.listGrow} contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
+        <ScrollView
+          style={styles.listGrow}
+          contentContainerStyle={styles.list}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={refresh}
+              tintColor={color.accent.primary}
+              colors={[color.accent.primary]}
+              progressBackgroundColor={color.bg.surface}
+            />
+          }>
           {filtered.length === 0 ? (
             <Text variant="bodySmall" tone="secondary" style={styles.emptyLeague}>
               No matches in this league on this date.
