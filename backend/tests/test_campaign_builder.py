@@ -89,7 +89,9 @@ def test_unvalidated_markets_need_an_explicit_toggle_and_are_labelled(db):
         prices(db, match)
         _unvalidated(db, match)
     db.commit()
-    assert not preview_campaign(db, 2.0, 1, "UTC")["feasible"]
+    blocked = preview_campaign(db, 2.0, 1, "UTC")
+    assert not blocked["feasible"]
+    assert "early estimates" in blocked["message"] and "pass the 70%" in blocked["message"]
     result = preview_campaign(db, 2.0, 1, "UTC", BuildRules(include_unvalidated=True))
     assert result["feasible"] and result["unvalidatedIncluded"]
 

@@ -807,6 +807,20 @@ def _unreachable_message(
                 f"None of the {len(matches)} matches on this day has a bookmaker price newer "
                 f"than {hours} hours. Prices refresh when the app updates; try again later."
             )
+        if not rules.include_unvalidated:
+            from dataclasses import replace
+
+            early = sum(
+                len(_match_ranked_picks(db, m, rules=replace(rules, include_unvalidated=True)))
+                for m in priced
+            )
+            if early:
+                return (
+                    f"{early} picks pass the 70% chance and good-value tests, but they are all "
+                    "early estimates (not enough past results to trust yet). Turn on "
+                    '"Include early estimates" to use them, or wait until more markets have '
+                    "been tested on past results."
+                )
         thin = [f for f in rules.markets if f in THIN_FAMILIES]
         hint = (
             ' Corners and shots are early estimates; turn on "Include early estimates" to use them.'
