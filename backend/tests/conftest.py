@@ -26,3 +26,11 @@ def db():
 def disable_sportybet(monkeypatch):
     monkeypatch.setattr("app.config.settings.sportybet_enabled", False)
     monkeypatch.setattr("app.services.sportybet.settings.sportybet_enabled", False)
+
+
+@pytest.fixture(autouse=True)
+def isolated_layer_config(monkeypatch, tmp_path):
+    # Tests choose their own gated layers; the committed backtest output never leaks in.
+    monkeypatch.setattr(
+        "app.config.settings.layer_config_path", str(tmp_path / "no-layers.json")
+    )

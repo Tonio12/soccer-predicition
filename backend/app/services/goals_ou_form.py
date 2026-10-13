@@ -203,62 +203,28 @@ def apply_goals_ou_form_layer(
         layer["skipped"] = "not_goals_total"
         return dict(probabilities), layer
 
-    spec = parse_market(market)
     sample = match_sample(db, match, at, "goals", demo=demo)
-    rows = sample.get("rows") or []
-    home = team_goal_form(rows, match.home_team_id)
-    away = team_goal_form(rows, match.away_team_id)
-    layer["home"] = _side_evidence(home, spec.line)
-    layer["away"] = _side_evidence(away, spec.line)
-
-    floor = settings.goals_ou_form_min_matches
-    both_sides = home["matches"] >= floor and away["matches"] >= floor
-    components = {
-        "baseline": {"weight": settings.goals_ou_baseline_weight, "probs": dict(probabilities)},
-    }
-
-    if both_sides:
-        rate_probs, rate_meta = _rate_probs(home, away, market)
-        if rate_probs:
-            components["rates"] = {"weight": settings.goals_ou_rates_weight, "probs": rate_probs}
-            layer["rates"] = rate_meta
-        line_probs, line_meta = _line_probs(home, away, spec.line)
-        components["line"] = {"weight": settings.goals_ou_line_weight, "probs": line_probs}
-        layer["line"] = line_meta
-    layer["formReady"] = both_sides
-    layer["season"] = season_goal_rates(db, match, at, demo=demo)
-
     from app.services.evidence_layers import _support_goal_rates
 
-    support = _support_goal_rates(db, match, at, demo)
-    xg_layer = {"applied": False, "weight": 0.0, "skipped": None}
-    if support:
-        lh_s, la_s, meta = support
-        try:
-            xg_probs = market_probabilities(score_grid(lh_s, la_s), market)
-        except (ValueError, OverflowError):
-            xg_probs = None
-        if xg_probs:
-            components["xg"] = {"weight": settings.goals_ou_xg_weight, "probs": xg_probs}
-            xg_layer.update(
-                {
-                    "applied": True,
-                    "skipped": None,
-                    "source": meta["source"],
-                    "expectedHome": round(lh_s, 3),
-                    "expectedAway": round(la_s, 3),
-                    "homeFields": meta["homeFields"],
-                    "awayFields": meta["awayFields"],
-                    "conversion": meta.get("conversion"),
-                    "over": round(xg_probs["over"], 3),
-                    "under": round(xg_probs["under"], 3),
-                }
-            )
-        else:
-            xg_layer["skipped"] = "xg_probs_unavailable"
-    else:
-        xg_layer["skipped"] = "insufficient_support_coverage"
-    layer["xg"] = xg_layer
+    components, meta = form_components(
+        sample.get("rows") or [],
+        match.home_team_id,
+        match.away_team_id,
+        market,
+        _support_goal_rates(db, match, at, demo),
+    )
+    layer.update(meta)
+    layer["season"] = season_goal_rates(db, match, at, demo=demo)
+    weights = {
+        "baseline": settings.goals_ou_baseline_weight,
+        "rates": settings.goals_ou_rates_weight,
+        "line": settings.goals_ou_line_weight,
+        "xg": settings.goals_ou_xg_weight,
+    }
+    components = {
+        name: {"weight": weights[name], "probs": probs}
+        for name, probs in {"baseline": dict(probabilities), **components}.items()
+    }
 
     extra = {name: block for name, block in components.items() if name != "baseline"}
     if not extra:
@@ -272,6 +238,64 @@ def apply_goals_ou_form_layer(
 
     layer.update({"applied": True, "skipped": None, "weights": mix_meta["weights"]})
     return mixed, layer
+
+
+def form_components(
+    rows: list[dict], home_id: str, away_id: str, market: str, support
+) -> tuple[dict[str, dict[str, float]], dict]:
+    """Probabilities each non-model component votes for, plus their evidence.
+
+    Pure, so serving and the layer backtest score the same components. `support` is
+    the (home, away, meta) tuple from `support_goal_rates`, or None.
+    """
+    spec = parse_market(market)
+    home = team_goal_form(rows, home_id)
+    away = team_goal_form(rows, away_id)
+    meta = {
+        "home": _side_evidence(home, spec.line),
+        "away": _side_evidence(away, spec.line),
+    }
+    floor = settings.goals_ou_form_min_matches
+    both_sides = home["matches"] >= floor and away["matches"] >= floor
+    components: dict[str, dict[str, float]] = {}
+    if both_sides:
+        rate_probs, rate_meta = _rate_probs(home, away, market)
+        if rate_probs:
+            components["rates"] = rate_probs
+            meta["rates"] = rate_meta
+        line_probs, line_meta = _line_probs(home, away, spec.line)
+        components["line"] = line_probs
+        meta["line"] = line_meta
+    meta["formReady"] = both_sides
+    xg_layer = {"applied": False, "weight": 0.0, "skipped": None}
+    if support:
+        lh_s, la_s, support_meta = support
+        try:
+            xg_probs = market_probabilities(score_grid(lh_s, la_s), market)
+        except (ValueError, OverflowError):
+            xg_probs = None
+        if xg_probs:
+            components["xg"] = xg_probs
+            xg_layer.update(
+                {
+                    "applied": True,
+                    "skipped": None,
+                    "source": support_meta["source"],
+                    "expectedHome": round(lh_s, 3),
+                    "expectedAway": round(la_s, 3),
+                    "homeFields": support_meta["homeFields"],
+                    "awayFields": support_meta["awayFields"],
+                    "conversion": support_meta.get("conversion"),
+                    "over": round(xg_probs["over"], 3),
+                    "under": round(xg_probs["under"], 3),
+                }
+            )
+        else:
+            xg_layer["skipped"] = "xg_probs_unavailable"
+    else:
+        xg_layer["skipped"] = "insufficient_support_coverage"
+    meta["xg"] = xg_layer
+    return components, meta
 
 
 def cheap_goals_over_reason(forecast, selection: str) -> str | None:
@@ -293,7 +317,9 @@ def goals_over_reason(forecast, selection: str) -> str | None:
         return None
     evidence = forecast.evidence or {}
     form = (evidence.get("layers") or {}).get("form") or {}
-    if not form.get("applied") or not form.get("formReady"):
+    # The screen reads form evidence even when the form layer does not move the
+    # probability; it can only withhold a selection.
+    if not form.get("formReady"):
         return None
     expected = _screen_expected_total(evidence, form)
     if expected is None:

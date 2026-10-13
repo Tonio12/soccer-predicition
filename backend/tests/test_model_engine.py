@@ -979,6 +979,8 @@ def test_baseline_campaigns_without_backtest_keep_quality_checks(db, monkeypatch
     from app.services.campaigns import serialize_campaign
 
     monkeypatch.setattr(settings, "selection_require_validated_model", False)
+    # Operators can still opt out of the validated-only campaign rule.
+    monkeypatch.setattr(settings, "campaign_require_validated", False)
     for mid in ("baseline-a", "baseline-b"):
         match = fixture(db, mid)
         batches = prices(db, match)

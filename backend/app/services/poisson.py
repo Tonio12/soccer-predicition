@@ -200,7 +200,29 @@ def calibrated_probabilities(raw, market, calibration, anchor=0.0):
     return {k: v / total for k, v in values.items()}
 
 
+def _served_artifact(db, match, family, at, demo, market):
+    """A promoted artifact entitled to this market, or None.
+
+    Count families serve an artifact only for markets it validated: a multi-year count
+    fit that never beat the recency baseline would overweight old rates.
+    """
+    artifact = _promoted_artifact(db, match, family, at, demo, market)
+    if artifact and is_stat_family(family):
+        if market not in (artifact.metrics or {}).get("validated_markets", []):
+            return None
+    return artifact
+
+
 def make_forecast(db, match, market, at, batches=None):
+    """Model, then the layers the backtest kept for this market, then calibration last."""
+    from app.modeling.pipeline import (
+        ForecastInputs,
+        MarketPolicy,
+        lower_bounds,
+        market_policy,
+        run_pipeline,
+    )
+
     at = utc(at)
     if match.status != "scheduled" or utc(match.kickoff_utc) <= at:
         return None
@@ -211,11 +233,7 @@ def make_forecast(db, match, market, at, batches=None):
     demo = match.provider == "bootstrap"
     sample = _serving_sample(db, match, family, at, demo)
     rows = sample["rows"]
-    # Count markets stay on the recency baseline. A multi-year fitted artifact
-    # would overweight old shot and save rates the current squad no longer has.
-    artifact = None if is_stat_family(family) else _promoted_artifact(
-        db, match, family, at, demo, market
-    )
+    artifact = _served_artifact(db, match, family, at, demo, market)
     # Live product counts only this fixture's team sample, never the league archive.
     if family == "goals":
         counts = [
@@ -240,6 +258,44 @@ def make_forecast(db, match, market, at, batches=None):
         key not in features for key in artifact.parameters.get("coefficients", {})
     ):
         return None
+    policy = market_policy(market)
+    source = "artifact" if artifact else "baseline"
+    batches = batches if batches is not None else latest_batches(db, match.id, at)
+    implied = market_consensus(batches, market)
+    calibration = (
+        artifact.parameters.get("calibrations", {}).get(market) if artifact else None
+    )
+    goal_rows = (
+        rows
+        if family == "goals"
+        else (_serving_sample(db, match, "goals", at, demo).get("rows") or [])
+    )
+    from app.services.club_rating import club_strength_delta, rating_snapshot
+    from app.services.h2h import conflicting_selection, fixture_context, load_meetings
+
+    meetings = load_meetings(db, match, at)
+    context = fixture_context(db, match)
+    support = None
+    if family == "goals" and (policy.enabled("support") or policy.enabled("form")):
+        from app.services.evidence_layers import _support_goal_rates
+
+        support = _support_goal_rates(db, match, at, demo)
+    club_delta = club_strength_delta(db, match, at, demo)
+    inputs = ForecastInputs(
+        home=match.home_team_id,
+        away=match.away_team_id,
+        at=at,
+        family=family,
+        rows=rows,
+        goal_rows=goal_rows,
+        league=league_means(db, match, family, at, demo),
+        features=features,
+        club_delta=club_delta,
+        support=support,
+        meetings=meetings,
+        context=context,
+        artifact=artifact.parameters if artifact else None,
+    )
     try:
         if rich:
             from app.modeling.rich_counts import predict, distribution
@@ -248,113 +304,53 @@ def make_forecast(db, match, market, at, batches=None):
             raw = market_probabilities(
                 distribution(artifact.parameters, features), market
             )
-        elif artifact:
-            lh, la = expected_counts(
-                artifact.parameters, match.home_team_id, match.away_team_id, features
-            )
-            rho = artifact.parameters.get("rho", 0.0)
-            alpha = artifact.parameters.get("alpha", 0.0)
+            probabilities = calibrated_probabilities(raw, implied, calibration)
+            stages = {"layers": {"order": ["calibration"]}}
         else:
-            lh, la = baseline(
-                rows,
-                at,
-                match.home_team_id,
-                match.away_team_id,
-                _half_life(family),
-                prior=_prior(family),
-                league=league_means(db, match, family, at, demo),
+            # An artifact serves its own validated pipeline: no layer it was not
+            # validated with is stacked on top.
+            raw, probabilities, stages = run_pipeline(
+                inputs,
+                market,
+                implied,
+                MarketPolicy() if artifact else policy,
+                source,
+                calibration,
             )
-            rho = alpha = 0.0
-        corners_meta = None
-        if family == "corners" and not rich:
-            from app.services.club_rating import club_strength_delta
-            from app.services.corners_form import apply_corner_means
-
-            mixed = apply_corner_means(
-                rows,
-                at,
-                match.home_team_id,
-                match.away_team_id,
-                (lh, la),
-                club_delta=club_strength_delta(db, match, at, demo),
-            )
-            if mixed[0] is not None:
-                lh, la, corners_meta = mixed
-        mismatch_meta = {"applied": False}
-        if not rich:
-            from app.services.count_mismatch import (
-                MISMATCH_FAMILIES,
-                adjust_count_means,
-                mismatch_signal,
-            )
-
-            if family in MISMATCH_FAMILIES:
-                from app.services.club_rating import club_strength_delta, rating_snapshot
-
-                goal_rows = (
-                    rows
-                    if family == "goals"
-                    else (_serving_sample(db, match, "goals", at, demo).get("rows") or [])
-                )
-                club_delta = club_strength_delta(db, match, at, demo)
-                mismatch = mismatch_signal(
-                    features,
-                    goal_rows,
-                    match.home_team_id,
-                    match.away_team_id,
-                    club_delta=club_delta,
-                )
-                lh, la, mismatch_meta = adjust_count_means(lh, la, mismatch, family)
-                snapshot = rating_snapshot(db, match, at, demo)
-                if snapshot:
-                    mismatch_meta["club_rating"] = snapshot
-                if mismatch_meta.get("applied"):
-                    alpha = max(alpha, float(mismatch_meta["dispersion"]))
-        if not rich:
-            raw = market_probabilities(score_grid(lh, la, rho, alpha), market)
+            lh, la = stages["expected_home"], stages["expected_away"]
     except (ValueError, OverflowError):
         return None
-    batches = batches if batches is not None else latest_batches(db, match.id, at)
-    implied = market_consensus(batches, market)
-    calibration = (
-        artifact.parameters.get("calibrations", {}).get(market) if artifact else None
-    )
-    # A liquid pre-match price carries information the fixture sample cannot hold.
-    anchor = settings.market_anchor_weight if implied else 0.0
-    fitted_weight = (calibration or {}).get("market_weight", 0.0) if implied else 0.0
-    probabilities = calibrated_probabilities(raw, implied, calibration, anchor)
-    from app.services.evidence_layers import apply_evidence_layers
-
-    probabilities, layers = apply_evidence_layers(
-        db,
-        match,
-        market,
-        probabilities,
-        at,
-        demo=demo,
-        sufficient_data=sufficient,
-    )
-    h2h_evidence = layers.get("h2h") if layers.get("h2h", {}).get("applied") else None
-    validated = bool(
-        artifact and market in artifact.metrics.get("validated_markets", [])
-    )
-    # Empirical calibration-bin lower bounds are held-out evidence, not outcome certainty.
-    lower = {}
-    for selection, p in probabilities.items():
-        bounds = (calibration or {}).get("lower_bins", {}).get(selection, {})
-        bound = bounds.get(str(min(9, int(p * 10))))
-        lower[selection] = (
-            min(p, float(bound))
-            if bound is not None
-            else max(0.0, p - settings.selection_probability_buffer)
-        )
-    conflict_selection = (layers.get("gates") or {}).get("h2hConflictSelection")
+    layers = stages["layers"]
+    # Validated only when the served probability is the validated artifact's own
+    # pipeline: no unvalidated layer is stacked on top of it.
+    validated = bool(artifact and market in artifact.metrics.get("validated_markets", []))
+    # Screens only withhold selections; they never move a probability. They read the
+    # same evidence whether or not the matching probability layer is enabled.
+    screen = _screen_evidence(inputs, market, family, lh, la, db, match, at, demo)
+    tip = max(probabilities, key=probabilities.get)
+    conflict = conflicting_selection(meetings, market, tip, context, at)
+    layers["gates"] = {
+        "sufficientData": bool(sufficient),
+        "h2hConflictSelection": conflict.get("selection") if conflict else None,
+        "inflated": False,
+    }
+    layers["baseline"] = {"tip": max(raw, key=raw.get), "probability": round(max(raw.values()), 3)}
+    if screen.get("form") and "form" not in layers:
+        layers["form"] = dict(screen["form"], applied=False)
+    elif screen.get("form"):
+        layers["form"] = {**screen["form"], **layers["form"]}
+    bins = (calibration or {}).get("lower_bins") if artifact else policy.lower_bins
+    lower = lower_bounds(probabilities, bins or {})
+    corners_meta = layers.get("corners_form")
+    h2h_evidence = layers.get("h2h") if (layers.get("h2h") or {}).get("applied") else None
     forecast = Forecast(
         match_id=match.id,
         market=market,
         generated_at=at,
         data_cutoff=at,
-        model_version=settings.model_version if artifact is None else artifact.id,
+        model_version=settings.model_version
+        if artifact is None
+        else artifact.id,
         artifact_id=artifact.id if artifact else None,
         raw=raw,
         market_probabilities=implied,
@@ -363,6 +359,7 @@ def make_forecast(db, match, market, at, batches=None):
         is_demo=demo,
         evidence={
             "validated": validated,
+            "raw_source": source,
             "kickoff_utc": utc(match.kickoff_utc).isoformat(),
             "home_team_id": match.home_team_id,
             "away_team_id": match.away_team_id,
@@ -393,7 +390,7 @@ def make_forecast(db, match, market, at, batches=None):
             "expected_away": la,
             "family": family,
             "corners_form": corners_meta,
-            "mismatch": mismatch_meta if mismatch_meta.get("applied") or mismatch_meta.get("skipped") else None,
+            "mismatch": screen.get("mismatch"),
             "features": {key: features.get(key) for key in artifact.parameters["names"]}
             if rich
             else features,
@@ -401,22 +398,51 @@ def make_forecast(db, match, market, at, batches=None):
             "coverage_mode": sample["mode"],
             "evaluation_mode": artifact.metrics.get("evaluation_mode", "prospective")
             if artifact
-            else ("corners_form" if corners_meta and corners_meta.get("applied") else "baseline"),
+            else "baseline",
             "uncertainty_method": "held_out_bin_wilson_or_policy_buffer",
-            "distribution": "baseline_poisson"
-            if not artifact
-            else artifact.parameters["kind"],
+            "distribution": artifact.parameters["kind"] if artifact else "baseline_poisson",
             "market_anchor": {
-                "weight": max(anchor, fitted_weight),
-                "fitted": fitted_weight > 0,
+                "weight": layers.get("calibration", {}).get("market_weight", 0.0),
+                "fitted": bool(layers.get("calibration", {}).get("market_weight")),
                 "consensus": implied,
             },
             "layers": layers,
             "head_to_head": h2h_evidence,
-            "h2h_conflict_selection": conflict_selection,
+            "h2h_conflict_selection": layers["gates"]["h2hConflictSelection"],
+            "club_rating": rating_snapshot(db, match, at, demo),
         },
     )
     return forecast
+
+
+def _screen_evidence(inputs, market, family, lh, la, db, match, at, demo):
+    """Evidence for withhold-only screens (tight overs, uncapped unders)."""
+    from app.services.count_mismatch import (
+        MISMATCH_FAMILIES,
+        adjust_count_means,
+        mismatch_signal,
+    )
+    from app.services.goals_ou_form import form_components, is_goals_total, season_goal_rates
+
+    out = {}
+    if family in MISMATCH_FAMILIES:
+        signal = mismatch_signal(
+            inputs.features,
+            inputs.goal_rows,
+            inputs.home,
+            inputs.away,
+            club_delta=inputs.club_delta,
+        )
+        _, _, meta = adjust_count_means(lh, la, signal, family)
+        if meta.get("applied") or meta.get("skipped"):
+            out["mismatch"] = meta
+    if is_goals_total(market):
+        _, meta = form_components(
+            inputs.goal_rows, inputs.home, inputs.away, market, inputs.support
+        )
+        meta["season"] = season_goal_rates(db, match, at, demo=demo)
+        out["form"] = meta
+    return out
 
 
 def _coverage_copy(evidence):
@@ -488,6 +514,22 @@ def _projection(forecast):
 def _layers_copy(layers):
     if not isinstance(layers, dict):
         return "Baseline probabilities only; supporting stats and H2H were not applied."
+    if "order" in layers:
+        applied = [
+            name
+            for name in layers["order"]
+            if name != "calibration" and (layers.get(name) or {}).get("applied")
+        ]
+        calibration = layers.get("calibration") or {}
+        parts = [f"backtest-gated layers: {', '.join(applied)}" if applied else "no extra layers passed the backtest gate"]
+        if calibration.get("market_weight"):
+            parts.append(f"market weight {calibration['market_weight']:g}")
+        if calibration.get("temperature", 1.0) != 1.0:
+            parts.append(f"temperature {calibration['temperature']:g}")
+        conflict = (layers.get("gates") or {}).get("h2hConflictSelection")
+        if conflict:
+            parts.append(f"conflict tip withheld ({conflict})")
+        return " · ".join(parts)
     support = layers.get("support") or {}
     h2h = layers.get("h2h") or {}
     form = layers.get("form") or {}

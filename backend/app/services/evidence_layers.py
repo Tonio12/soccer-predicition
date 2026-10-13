@@ -51,17 +51,44 @@ def _support_goal_rates(db, match, at, demo: bool):
     """Shot/xG-implied goal means from the same fixture sample. None if too thin."""
     from app.services.poisson import league_means
 
-    xg = match_sample(db, match, at, "xg", demo=demo)
+    return support_goal_rates(
+        match_sample(db, match, at, "xg", demo=demo),
+        match_sample(db, match, at, "shots", demo=demo),
+        match_sample(db, match, at, "goals", demo=demo).get("rows") or [],
+        match.home_team_id,
+        match.away_team_id,
+        at,
+        league_xg=lambda: league_means(db, match, "xg", at, demo),
+        league_shots=lambda: league_means(db, match, "shots", at, demo),
+    )
+
+
+def support_goal_rates(
+    xg: dict,
+    shots: dict,
+    goal_rows: list[dict],
+    home_id: str,
+    away_id: str,
+    at,
+    *,
+    league_xg=None,
+    league_shots=None,
+):
+    """Pure core of the support rates: xG means, else shots times sample conversion.
+
+    `league_xg` and `league_shots` are callables so a caller only pays for the league
+    means it actually needs.
+    """
     xg_home, xg_away = _field_coverage(xg, "xg")
     if min(xg_home, xg_away) >= settings.support_min_team_fields and xg.get("rows"):
         rates = baseline(
             xg["rows"],
             at,
-            match.home_team_id,
-            match.away_team_id,
+            home_id,
+            away_id,
             settings.count_half_life_days,
             prior=settings.count_shrinkage_prior,
-            league=league_means(db, match, "xg", at, demo),
+            league=league_xg() if league_xg else None,
         )
         if rates:
             return (
@@ -74,7 +101,6 @@ def _support_goal_rates(db, match, at, demo: bool):
                 },
             )
 
-    shots = match_sample(db, match, at, "shots", demo=demo)
     shot_home, shot_away = _field_coverage(shots, "shots")
     if min(shot_home, shot_away) < settings.support_min_team_fields or not shots.get(
         "rows"
@@ -84,17 +110,15 @@ def _support_goal_rates(db, match, at, demo: bool):
     shot_rates = baseline(
         shots["rows"],
         at,
-        match.home_team_id,
-        match.away_team_id,
+        home_id,
+        away_id,
         settings.count_half_life_days,
         prior=settings.count_shrinkage_prior,
-        league=league_means(db, match, "shots", at, demo),
+        league=league_shots() if league_shots else None,
     )
     if not shot_rates:
         return None
 
-    goals = match_sample(db, match, at, "goals", demo=demo)
-    goal_rows = goals.get("rows") or []
     shot_totals = []
     goal_totals = []
     shot_by_id = {row["id"]: row for row in shots["rows"]}
@@ -187,6 +211,7 @@ def apply_h2h_layer(
     match,
     market: str,
     probabilities: dict[str, float],
+    at=None,
 ) -> tuple[dict[str, float], dict]:
     """L3: H2H residual blend (scoreline markets, or count markets with meeting stats)."""
     layer = {"applied": False, "weight": 0.0, "skipped": None, "conflict": None}
@@ -194,7 +219,7 @@ def apply_h2h_layer(
         layer["skipped"] = "market_without_h2h"
         return dict(probabilities), layer
 
-    meetings = load_meetings(db, match)
+    meetings = load_meetings(db, match, at)
     if not meetings:
         layer["skipped"] = "no_meetings"
         return dict(probabilities), layer
@@ -207,7 +232,7 @@ def apply_h2h_layer(
         else None
     )
     blended, evidence = blend_probabilities(
-        probabilities, meetings, market, context, max_weight=max_weight
+        probabilities, meetings, market, context, max_weight=max_weight, at=at
     )
     if not evidence:
         layer["skipped"] = "insufficient_h2h_sample"
@@ -262,7 +287,7 @@ def apply_evidence_layers(
         working, support_layer = apply_support_layer(
             db, match, market, probabilities, at, demo=demo
         )
-    final_probs, h2h_layer = apply_h2h_layer(db, match, market, working)
+    final_probs, h2h_layer = apply_h2h_layer(db, match, market, working, at)
     conflict = (h2h_layer.get("conflict") or {}) if h2h_layer else {}
     conflict_selection = conflict.get("selection")
     gates = {

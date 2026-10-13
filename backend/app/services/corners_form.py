@@ -173,8 +173,12 @@ def apply_corner_means(
     away_id: str,
     venue_means: tuple[float, float] | None,
     club_delta: float | None = None,
+    possession: bool = True,
 ):
-    """Blend overall rates with the venue Poisson. Thin venue samples get less weight."""
+    """Blend overall rates with the venue Poisson. Thin venue samples get less weight.
+
+    `possession=False` leaves out the possession squeeze, which is gated separately.
+    """
     overall = overall_corner_means(rows, cutoff, home_id, away_id)
     if not overall:
         if venue_means is None:
@@ -197,13 +201,16 @@ def apply_corner_means(
     mixed_away = overall_share * lambda_away + venue_share * venue_away
     home_poss = team_possession_rate(rows, home_id, cutoff, settings.count_half_life_days)
     away_poss = team_possession_rate(rows, away_id, cutoff, settings.count_half_life_days)
-    mixed_home, mixed_away, possession = apply_possession_squeeze(
-        mixed_home,
-        mixed_away,
-        None if home_poss is None else home_poss["share"],
-        None if away_poss is None else away_poss["share"],
-        club_delta,
-    )
+    if possession:
+        mixed_home, mixed_away, squeeze = apply_possession_squeeze(
+            mixed_home,
+            mixed_away,
+            None if home_poss is None else home_poss["share"],
+            None if away_poss is None else away_poss["share"],
+            club_delta,
+        )
+    else:
+        squeeze = {"applied": False, "skipped": "layer_disabled", "cut": 0.0}
     meta = {
         "applied": True,
         "skipped": None,
@@ -216,7 +223,7 @@ def apply_corner_means(
         "overallWeight": round(overall_share, 3),
         "venueWeight": round(venue_share, 3),
         "venueGames": venue_n,
-        "possession": possession,
+        "possession": squeeze,
         "home": {
             "matches": home["matches"],
             "for": round(home["for"], 3),

@@ -199,7 +199,8 @@ def test_apply_evidence_layers_records_gates(db, monkeypatch):
     meetings = _meetings(1, 0, 1, 3, 2)
 
     monkeypatch.setattr(
-        "app.services.evidence_layers.load_meetings", lambda db, match: meetings
+        "app.services.evidence_layers.load_meetings",
+        lambda db, match, at=None: meetings,
     )
     monkeypatch.setattr(
         "app.services.evidence_layers.fixture_context",

@@ -125,6 +125,15 @@ class Settings(BaseSettings):
     # Pull model probabilities toward a fresh no-vig consensus. Not yet fitted from
     # stored prices; see docs/model-gaps.md before changing.
     market_anchor_weight: float = 0.25
+    # Gated stage configuration written by `cli layer-backtest`. Empty uses the
+    # committed app/modeling/layer_config.json; a missing file turns every layer off.
+    layer_config_path: str = ""
+    # Campaign legs: validated served forecasts only, recent prices only, and a
+    # joint-probability discount per extra leg for shared model error.
+    campaign_require_validated: bool = True
+    campaign_odds_max_age_minutes: int = 360
+    # Judgement default used when the backtest has too few same-day pairs to estimate.
+    campaign_leg_correlation_discount: float = 0.95
     # Promotion always needs held-out evidence against the baseline. The bookmaker
     # benchmark is additionally required only once enough priced fixtures exist.
     promotion_require_market_benchmark: bool = False

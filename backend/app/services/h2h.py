@@ -91,8 +91,10 @@ def _parse_meeting(item: dict) -> dict | None:
     }
 
 
-def _local_meetings(db: Session, match: Match, limit: int = H2H_LAST) -> list[dict]:
-    at = now_utc()
+def _local_meetings(
+    db: Session, match: Match, limit: int = H2H_LAST, at: datetime | None = None
+) -> list[dict]:
+    at = utc(at or now_utc())
     rows = (
         db.query(Match)
         .filter(
@@ -322,11 +324,11 @@ def enrich_h2h_statistics(db: Session, match: Match) -> int:
     return updated
 
 
-def load_meetings(db: Session, match: Match) -> list[dict]:
+def load_meetings(db: Session, match: Match, at: datetime | None = None) -> list[dict]:
     row = db.get(HeadToHeadSnapshot, match.id)
     if row and row.meetings:
         return list(row.meetings)
-    return _local_meetings(db, match)
+    return _local_meetings(db, match, at=at)
 
 
 def fixture_context(db: Session, match: Match) -> dict:
@@ -434,14 +436,15 @@ def meeting_hits_selection(
     return None
 
 
-def recent_meetings(meetings: list[dict]) -> list[dict]:
+def recent_meetings(meetings: list[dict], at: datetime | None = None) -> list[dict]:
     """Drop meetings too old to describe the current teams.
 
     Barcelona v Racing Santander is the motivating case: Racing spent over a
     decade outside the division, so four of its five stored meetings are from
     2010–2012 and say nothing about how these squads score now.
     """
-    cutoff = now_utc() - timedelta(days=settings.h2h_max_age_days)
+    at = utc(at or now_utc())
+    cutoff = at - timedelta(days=settings.h2h_max_age_days)
     fresh = []
     for meeting in meetings:
         raw = meeting.get("kickoffUtc")
@@ -451,7 +454,8 @@ def recent_meetings(meetings: list[dict]) -> list[dict]:
             kickoff = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
         except (TypeError, ValueError):
             continue
-        if utc(kickoff) >= cutoff:
+        # A meeting after the decision time is not evidence for it.
+        if cutoff <= utc(kickoff) < at:
             fresh.append(meeting)
     return fresh
 
@@ -472,7 +476,10 @@ def smoothed_rates(rates: dict[str, float], usable: int) -> dict[str, float]:
 
 
 def empirical_rates(
-    meetings: list[dict], market: str, context: dict | None = None
+    meetings: list[dict],
+    market: str,
+    context: dict | None = None,
+    at: datetime | None = None,
 ) -> tuple[dict[str, float], int] | None:
     if not h2h_supported_market(market) and not h2h_count_market(market):
         return None
@@ -482,7 +489,7 @@ def empirical_rates(
     outcomes = list(spec.outcomes)
     counts = {key: 0 for key in outcomes}
     usable = 0
-    for meeting in recent_meetings(meetings)[:H2H_LAST]:
+    for meeting in recent_meetings(meetings, at)[:H2H_LAST]:
         counted = False
         for selection in outcomes:
             hit = meeting_hits_selection(meeting, market, selection, context)
@@ -502,10 +509,14 @@ def empirical_rates(
 
 
 def conflicting_selection(
-    meetings: list[dict], market: str, selection: str, context: dict | None = None
+    meetings: list[dict],
+    market: str,
+    selection: str,
+    context: dict | None = None,
+    at: datetime | None = None,
 ) -> dict | None:
     """Flag picks that fight a clear recent H2H pattern."""
-    rates = empirical_rates(meetings, market, context)
+    rates = empirical_rates(meetings, market, context, at)
     if not rates:
         return None
     probs, usable = rates
@@ -556,6 +567,8 @@ def blend_probabilities(
     market: str,
     context: dict | None = None,
     max_weight: float | None = None,
+    at: datetime | None = None,
+    scale: float | None = None,
 ) -> tuple[dict[str, float], dict | None]:
     """Shrink model probabilities toward recent H2H frequencies.
 
@@ -565,14 +578,18 @@ def blend_probabilities(
     uses to withhold it — the probability itself stays honest rather than being
     pinned to the H2H frequency.
     """
-    rates = empirical_rates(meetings, market, context)
+    rates = empirical_rates(meetings, market, context, at)
     if not rates:
         return dict(model_probs), None
     h2h_probs, usable = rates
-    cap = settings.h2h_blend_max_weight if max_weight is None else max_weight
-    weight = min(cap, usable / (usable + 3.0))
+    # `scale` is a weight fitted on held-out fixtures; without one the hand-set cap applies.
+    if scale is not None:
+        weight = max(0.0, min(1.0, scale * usable / (usable + 3.0)))
+    else:
+        cap = settings.h2h_blend_max_weight if max_weight is None else max_weight
+        weight = min(cap, usable / (usable + 3.0))
     tip = max(model_probs, key=model_probs.get)
-    conflict = conflicting_selection(meetings, market, tip, context)
+    conflict = conflicting_selection(meetings, market, tip, context, at)
     prior_probs = smoothed_rates(h2h_probs, usable)
 
     blended = {}

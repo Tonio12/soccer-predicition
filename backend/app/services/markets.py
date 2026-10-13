@@ -7,6 +7,17 @@ from app.services.market_specs import parse_market
 from app.services.evidence import now_utc
 
 
+def model_status_factor(forecast) -> dict:
+    """Every published market says whether its probability was validated."""
+    validated = bool((forecast.evidence or {}).get("validated"))
+    return {
+        "label": "Model status",
+        "explanation": "Validated: beat the baseline on held-out fixtures in a chronological backtest."
+        if validated
+        else "Unvalidated for this market: baseline estimate, not a historical accuracy claim.",
+    }
+
+
 def seed_1x2_odds(db):
     # Demo odds belong in explicit fixtures, never a production data fallback.
     return 0
@@ -52,7 +63,8 @@ def refresh_extra_markets(db, is_demo=False):
                         {
                             "label": "Quote",
                             "explanation": f"{book} · verified regulation-time market",
-                        }
+                        },
+                        model_status_factor(forecast),
                     ],
                 ).items():
                     setattr(row, field, value)

@@ -88,7 +88,7 @@ def _stat(db, match_id, team_id, at, **values):
     )
 
 
-def test_corner_forecast_uses_overall_form(db):
+def _corner_fixture(db):
     history(db, n=6)
     at = now_utc()
     for i in range(6):
@@ -117,13 +117,37 @@ def test_corner_forecast_uses_overall_form(db):
     match = db.get(Match, "future")
     match.status = "scheduled"
     db.commit()
+    return match, at
+
+
+def test_corner_forecast_uses_overall_form_when_the_gate_enables_it(db, monkeypatch):
+    match, at = _corner_fixture(db)
+    monkeypatch.setattr(
+        "app.modeling.pipeline.load_config",
+        lambda path=None: {
+            "markets": {
+                "corners_ou_10.5": {"layers": {"corners_form": {"enabled": True, "scale": 1.0}}}
+            }
+        },
+    )
     forecast = make_forecast(db, match, "corners_ou_10.5", at)
     assert forecast is not None
     form = forecast.evidence["corners_form"]
     assert form["applied"] is True
     assert form["away"]["for"] > 7
     assert forecast.evidence["expected_home"] + forecast.evidence["expected_away"] > 8
-    assert forecast.evidence["evaluation_mode"] == "corners_form"
+    assert forecast.evidence["layers"]["order"] == ["corners_form", "calibration"]
+    assert forecast.evidence["validated"] is False
+
+
+def test_corner_form_is_off_until_the_backtest_enables_it(db, monkeypatch):
+    match, at = _corner_fixture(db)
+    monkeypatch.setattr("app.modeling.pipeline.load_config", lambda path=None: {})
+    forecast = make_forecast(db, match, "corners_ou_10.5", at)
+    assert forecast is not None
+    assert forecast.evidence["corners_form"] is None
+    assert forecast.evidence["layers"]["order"] == ["calibration"]
+    assert forecast.evidence["raw_source"] == "baseline"
 
 
 def test_possession_squeeze_cuts_the_side_without_the_ball():

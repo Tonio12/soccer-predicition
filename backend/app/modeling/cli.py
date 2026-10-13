@@ -59,11 +59,39 @@ def main():
         "--family",
         choices=["goals", "corners", "shots", "shots_on_target", "goal_kicks", "saves", "offsides"],
         default="goals",
-    )    rich.add_argument("--activate", action="store_true")
+    )
+    rich.add_argument("--activate", action="store_true")
     sub.add_parser("coverage")
+    layers = sub.add_parser(
+        "layer-backtest",
+        help="Score each pipeline stage as of kickoff; fit and gate the layers.",
+    )
+    layers.add_argument("--output-dir", required=True)
+    layers.add_argument(
+        "--before-only",
+        action="store_true",
+        help="Only measure the current pipeline (writes before.json).",
+    )
+    layers.add_argument(
+        "--config-out",
+        help="Where to write the gated layer configuration (after a full run).",
+    )
+    layers.add_argument(
+        "--families", default="goals,corners,shots", help="Comma-separated families."
+    )
     args = parser.parse_args()
     with SessionLocal() as db:
-        if args.command == "train-multistat":
+        if args.command == "layer-backtest":
+            from app.modeling.layer_backtest import write_reports
+
+            result = write_reports(
+                db,
+                args.output_dir,
+                families=tuple(args.families.split(",")),
+                before_only=args.before_only,
+                config_out=args.config_out,
+            )
+        elif args.command == "train-multistat":
             from app.modeling.rich_counts import train_reconstructed
             artifact = train_reconstructed(db, args.competition, args.family, args.activate)
             result = {"artifact_id": artifact.id, "active": artifact.promoted, "metrics": artifact.metrics}

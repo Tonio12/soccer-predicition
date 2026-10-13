@@ -31,6 +31,7 @@ from app.services.market_specs import market_label
 from app.services.selection_preference import preference_tier
 from app.services.settlement import settle_campaigns
 from app.services.evidence import now_utc
+from app.config import settings
 
 TEMPLATE_ID = "rollover-2-7"
 MAX_LIVE_CAMPAIGNS = 10
@@ -136,17 +137,26 @@ def _match_ranked_picks(
     db: Session, match: Match, limit: int | None = None
 ) -> list[SlipPick]:
     at = now_utc()
-    batches = latest_batches(db, match.id, at)
+    # A campaign leg needs a recent price; displayed odds may stay non-expiring.
+    batches = latest_batches(
+        db, match.id, at, max_age_minutes=settings.campaign_odds_max_age_minutes
+    )
     picks = []
     for (book, market), quotes in batches.items():
         forecast = latest_forecast(db, match.id, market, at)
         if not forecast:
             continue
+        if settings.campaign_require_validated and not forecast.evidence.get(
+            "validated", False
+        ):
+            continue
         for selection, quote in quotes.items():
             if not MIN_ODDS <= quote.odds <= MAX_ODDS:
                 continue
+            # Value as well as likelihood: the calibrated lower bound times the price
+            # must clear 1 + selection_min_ev.
             if screen_selection(
-                match, forecast, selection, quote, batches, at, require_value=False
+                match, forecast, selection, quote, batches, at, require_value=True
             ):
                 continue
             if forecast.calibrated[selection] < MIN_P:
@@ -184,18 +194,40 @@ def _product(picks: tuple[SlipPick, ...] | list[SlipPick]) -> float:
     return total
 
 
+def leg_correlation_discount() -> tuple[float, str]:
+    """Factor per extra leg for shared model error across same-day legs.
+
+    Estimated by the layer backtest as the lower 95% bound of observed same-day joint
+    hits over the product of predicted probabilities, capped at 1. Without enough
+    pairs the configured default applies, and is labelled a judgement.
+    """
+    from app.modeling.pipeline import load_config
+
+    estimate = (load_config().get("correlation") or {}).get("lower_95")
+    if estimate is not None and isfinite(estimate) and estimate > 0:
+        return min(1.0, float(estimate)), "estimated"
+    return settings.campaign_leg_correlation_discount, "judgement"
+
+
+def joint_probability(probabilities) -> float | None:
+    probabilities = list(probabilities)
+    if not probabilities:
+        return None
+    factor, _ = leg_correlation_discount()
+    return prod(probabilities) * factor ** (len(probabilities) - 1)
+
+
 def _joint_p(picks: tuple[SlipPick, ...] | list[SlipPick]) -> float:
-    total = 1.0
-    for pick in picks:
-        total *= pick.model_p
-    return total
+    return joint_probability(pick.model_p for pick in picks) or 1.0
 
 
 def _lower_joint(picks):
-    value = 1.0
-    for pick in picks:
-        value *= pick.lower_p if pick.lower_p is not None else pick.model_p
-    return value
+    return (
+        joint_probability(
+            pick.lower_p if pick.lower_p is not None else pick.model_p for pick in picks
+        )
+        or 1.0
+    )
 
 
 def _likelihood_key(pick: SlipPick) -> tuple:
@@ -492,7 +524,7 @@ def _write_day_legs(
                 book=pick.book,
                 published_at=at,
                 kickoff_utc=pick.match.kickoff_utc,
-                policy_version="min70-likely-stack-v3",
+                policy_version="min70-value-validated-v4",
                 probability_lower=pick.lower_p,
             )
         )
@@ -834,6 +866,19 @@ def _day_state(db: Session, time_zone: str, day: str, legs: list[CampaignLeg]) -
     return "skipped"
 
 
+def _probability_assumption() -> str:
+    factor, source = leg_correlation_discount()
+    basis = (
+        "estimated from the backtest"
+        if source == "estimated"
+        else "a conservative judgement, not yet estimable from settled data"
+    )
+    return (
+        f"Product of leg probabilities discounted {factor:.2f}x per extra leg for "
+        f"shared model error ({basis}); not a guarantee or confidence interval"
+    )
+
+
 def serialize_campaign(db: Session, campaign: Campaign, time_zone: str) -> CampaignOut:
     time_zone = campaign.time_zone or time_zone
     start = campaign.start_date or first_open_day(db, time_zone)
@@ -853,9 +898,10 @@ def serialize_campaign(db: Session, campaign: Campaign, time_zone: str) -> Campa
                 date=day,
                 status=_day_state(db, time_zone, day, legs),
                 combinedOdds=product_odds(legs),
-                combinedProbability=prod(l.probability for l in legs)
+                combinedProbability=joint_probability(l.probability for l in legs)
                 if legs and all(db.get(CampaignLegEvidence, l.id) for l in legs)
                 else None,
+                probabilityAssumption=_probability_assumption(),
                 book=campaign_book(db, campaign, day_index) if legs else None,
                 sportybet=booking_out(db, campaign, day_index, legs),
                 legs=outs,
