@@ -76,6 +76,12 @@ def refresh(db: Session) -> None:
     from app.services.poisson import refresh_upcoming_predictions
 
     refresh_live_snapshot(db)
+    from app.services.availability import collect_availability
+
+    try:
+        collect_availability(db)
+    except Exception:  # noqa: BLE001 - optional data must not stop the refresh
+        db.rollback()
     refresh_upcoming_predictions(db)
     ingest_api_football_odds(db)
     refresh_extra_markets(db)

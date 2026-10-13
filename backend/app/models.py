@@ -390,6 +390,46 @@ class ApiCacheEntry(Base):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class PlayerInjury(Base):
+    """A provider injury or doubt entry for one upcoming fixture.
+
+    `first_seen_at` is when we first observed it; that is the earliest time the entry
+    may be used for any forecast. `provider_ts` is the fixture timestamp the provider
+    attaches, kept as given and never used as availability.
+    """
+
+    __tablename__ = "player_injuries"
+    __table_args__ = (UniqueConstraint("fixture_id", "player_id"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    fixture_id: Mapped[str] = mapped_column(String, index=True)
+    match_id: Mapped[str | None] = mapped_column(ForeignKey("matches.id"), nullable=True, index=True)
+    team_api_id: Mapped[str] = mapped_column(String)
+    player_id: Mapped[str] = mapped_column(String)
+    player_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    kind: Mapped[str | None] = mapped_column(String, nullable=True)
+    reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    provider_ts: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class FixtureLineup(Base):
+    """Published lineup for one team in one fixture. `available_at` is the fetch time."""
+
+    __tablename__ = "fixture_lineups"
+    __table_args__ = (UniqueConstraint("fixture_id", "team_api_id", "player_id"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    fixture_id: Mapped[str] = mapped_column(String, index=True)
+    match_id: Mapped[str | None] = mapped_column(ForeignKey("matches.id"), nullable=True, index=True)
+    team_api_id: Mapped[str] = mapped_column(String)
+    player_id: Mapped[str] = mapped_column(String)
+    player_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    role: Mapped[str] = mapped_column(String)  # "start" or "sub"
+    position: Mapped[str | None] = mapped_column(String, nullable=True)
+    formation: Mapped[str | None] = mapped_column(String, nullable=True)
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 class ApiCallLog(Base):
     """One row per request that actually left the machine, for counting spend."""
 

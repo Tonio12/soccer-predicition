@@ -22,6 +22,8 @@ FINISHED = {"FT", "AET", "PEN", "CANC", "AWD", "WO", "PST", "ABD"}
 EMPTY_TTL = timedelta(hours=6)
 NOT_FOUND_TTL = timedelta(hours=1)
 DEFAULT_TTL = timedelta(hours=3)
+INJURY_TTL = timedelta(hours=6)
+LINEUP_PENDING_TTL = timedelta(minutes=10)
 TTLS = (
     ("/fixtures/headtohead", timedelta(days=7)),
     ("/odds", timedelta(minutes=10)),
@@ -50,8 +52,13 @@ def ttl_for(url: str, params: dict | None, body, at: datetime) -> timedelta | No
     path = _path(url)
     params = params or {}
     rows = _rows(body)
+    if path.endswith("/fixtures/lineups"):
+        # Published about an hour before kickoff: poll an empty answer soon, keep a real one.
+        return LINEUP_PENDING_TTL if isinstance(rows, list) and not rows else None
     if isinstance(rows, list) and not rows:
         return EMPTY_TTL
+    if path.endswith("/injuries"):
+        return INJURY_TTL
     if path.endswith("/fixtures/statistics"):
         return None
     if path.endswith("/fixtures"):

@@ -1085,6 +1085,16 @@ def write_reports(db, output_dir, families=("goals", "corners", "shots"), before
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
     result = run(db, families, before_only=before_only)
+    from app.services.availability import history_coverage
+
+    # Injuries and lineups exist only from the day collection began, so the ablation
+    # reports its history size instead of a loss until the threshold is met.
+    coverage = history_coverage(db)
+    result["meta"]["availability_ablation"] = dict(
+        coverage,
+        status="evaluable" if coverage["validated"] else "insufficient_history",
+        served=False,
+    )
     stamp = now_utc().isoformat()
     assumptions = {
         "decision_lead": "1 hour before kickoff",
