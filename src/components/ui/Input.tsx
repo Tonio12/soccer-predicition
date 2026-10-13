@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 import { Icon } from './Icon';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { StyleSheet, TextInput, View, type KeyboardTypeOptions } from 'react-native';
 
 import { color, fontFamily, layout, radius, space, type } from '@/src/theme/tokens';
 
@@ -14,6 +14,7 @@ type InputProps = {
   placeholder?: string;
   error?: string;
   accessibilityHint?: string;
+  keyboardType?: KeyboardTypeOptions;
 };
 
 export function Input({
@@ -23,6 +24,7 @@ export function Input({
   placeholder,
   error,
   accessibilityHint,
+  keyboardType,
 }: InputProps) {
   const [focused, setFocused] = useState(false);
 
@@ -38,6 +40,7 @@ export function Input({
         placeholderTextColor={color.text.muted}
         accessibilityLabel={label}
         accessibilityHint={accessibilityHint}
+        keyboardType={keyboardType}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         style={[

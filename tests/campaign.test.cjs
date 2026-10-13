@@ -87,3 +87,43 @@ test('SportyBet code is fetched on load unless a code is already stored', () => 
   assert.equal(shouldFetchSportyBetCode({ status: 'ready' }), true);
   assert.equal(shouldFetchSportyBetCode({ status: 'ready', code: 'ABC12D' }), false);
 });
+
+const builder = require('../src/lib/campaignBuilder.ts');
+
+test('any decimal target in range is accepted, not only quick picks', () => {
+  assert.equal(builder.parseTarget('2.37').value, 2.37);
+  assert.equal(builder.parseTarget('1,2').value, 1.2);
+  assert.equal(builder.parseTarget('50').value, 50);
+  assert.equal(builder.parseTarget('7.5').error, null);
+});
+
+test('targets outside 1.20 to 50 or malformed input show an inline error', () => {
+  for (const bad of ['', '1.19', '50.01', 'abc', '2.555', '-3']) {
+    const result = builder.parseTarget(bad);
+    assert.equal(result.value, null, bad);
+    assert.ok(result.error, bad);
+  }
+});
+
+test('days are clamped to 1 to 30', () => {
+  assert.equal(builder.clampDays(0), 1);
+  assert.equal(builder.clampDays(45), 30);
+  assert.equal(builder.clampDays(9), 9);
+});
+
+test('request omits empty choices and carries the unvalidated toggle', () => {
+  const base = { target: 2.5, days: 7, timeZone: 'UTC', markets: [], competitions: [], pinnedMatchIds: [], includeUnvalidated: false };
+  const plain = builder.buildRequest(base);
+  assert.equal(plain.allowedMarkets, undefined);
+  assert.equal(plain.includeUnvalidated, false);
+  const picked = builder.buildRequest({ ...base, markets: ['1x2', 'corners'], competitions: ['epl'], pinnedMatchIds: ['m1'], includeUnvalidated: true });
+  assert.deepEqual(picked.allowedMarkets, ['1x2', 'corners']);
+  assert.deepEqual(picked.allowedCompetitions, ['epl']);
+  assert.deepEqual(picked.pinnedMatchIds, ['m1']);
+  assert.equal(picked.includeUnvalidated, true);
+});
+
+test('corners and shots count as unvalidated markets', () => {
+  assert.equal(builder.usesThinMarket(['1x2', 'goals']), false);
+  assert.equal(builder.usesThinMarket(['1x2', 'shots']), true);
+});

@@ -69,11 +69,11 @@ const styles = StyleSheet.create({
   },
   dim: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: color.text.primary,
-    opacity: 0.42,
+    backgroundColor: color.bg.canvas,
+    opacity: 0.62,
   },
   meta: {
-    color: color.accent.onPrimary,
+    color: color.text.primary,
     textAlign: 'center',
   },
   teams: {
@@ -88,10 +88,10 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   teamName: {
-    color: color.accent.onPrimary,
+    color: color.text.primary,
     textAlign: 'center',
   },
   vs: {
-    color: color.accent.onPrimary,
+    color: color.text.primary,
   },
 });

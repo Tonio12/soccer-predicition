@@ -183,8 +183,52 @@ export async function fetchSportyBetCode(
   return response.json();
 }
 
+export type CampaignPreview = {
+  feasible: boolean;
+  message: string | null;
+  targetOdds: number;
+  days: number;
+  daysPreviewed: number;
+  unvalidatedIncluded: boolean;
+  note: string;
+  correlationDiscountBasis: string;
+  slips: Array<{
+    day: string;
+    book: string;
+    combinedOdds: number;
+    jointProbability: number;
+    legs: Array<{
+      matchId: string;
+      label: string;
+      market: string;
+      family: string;
+      selection: string;
+      book: string;
+      odds: number;
+      probability: number;
+      probabilityLower: number | null;
+      validated: boolean;
+      valuePasses: boolean;
+    }>;
+  }>;
+};
+
+export async function previewCampaign(
+  input: import('@/src/lib/campaignBuilder').CampaignRequest,
+  signal?: AbortSignal,
+): Promise<CampaignPreview> {
+  const response = await request('/v1/campaigns/preview', {
+    signal,
+    method: 'POST',
+    body: input,
+    label: 'Campaign preview',
+    attempts: 1,
+  });
+  return response.json();
+}
+
 export async function createCampaign(
-  input: { targetOdds: number; days: number; timeZone: string },
+  input: import('@/src/lib/campaignBuilder').CampaignRequest,
   signal?: AbortSignal,
 ): Promise<import('@/src/types/football').Campaign> {
   const response = await request('/v1/campaigns', {
