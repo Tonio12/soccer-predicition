@@ -77,7 +77,15 @@ class Settings(BaseSettings):
     selection_require_validated_model: bool = False
     min_validation_matches: int = 100
     statistics_background_enabled: bool = True
-    statistics_daily_budget: int = 6000
+    # Total provider requests per day the statistics worker may bring the account to,
+    # live traffic included. The plan allows 6,000; the rest is kept for live use.
+    statistics_daily_budget: int = 4500
+    # Matches queued by the backfill run after the live queue (priority 0 and 10).
+    statistics_backfill_priority: int = 20
+    # Comma-separated competition ids the worker may fetch; empty means all.
+    statistics_worker_competitions: str = ""
+    # A finished match the provider has no statistics for is not asked again for this long.
+    statistics_no_data_retry_days: int = 30
     stats_sync_limit: int = 30
     team_history_request_limit: int = 2
     # One API-Football call per national side that still has a thin finished sample.

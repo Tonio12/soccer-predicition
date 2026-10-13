@@ -13,6 +13,13 @@ from app.services.match_data import upcoming_team_history_ids
 from app.services.statistics_feed import SCHEMA_VERSION, ingest_statistics
 
 
+# Top-flight domestic leagues only: no second tiers, cups or international sides.
+TOP_FLIGHT = (
+    "epl", "laliga", "seriea", "bundesliga", "ligue1",
+    "eredivisie", "primeira", "brasileirao", "jupiler",
+)
+
+
 def enqueue_statistics(db, match_ids, priority=10):
     for mid in match_ids:
         job = db.get(StatisticsJob, mid)
@@ -25,6 +32,44 @@ def enqueue_statistics(db, match_ids, priority=10):
         db.flush()
     db.commit()
     return len(match_ids)
+
+
+def enqueue_backfill(db, competitions, recent_days=400):
+    """Queue finished matches without statistics, newest first, behind the live queue.
+
+    Matches inside `recent_days` get `statistics_backfill_priority`; older ones in the
+    history window the models use get 10 more. Existing jobs are only ever moved to an
+    earlier slot, never later, and a match with stored observations is skipped.
+    """
+    from app.models import StatObservation
+
+    at = now_utc()
+    base = settings.statistics_backfill_priority
+    rows = (
+        db.query(Match.id, Match.kickoff_utc)
+        .filter(
+            Match.competition_id.in_(list(competitions)),
+            Match.status == "finished",
+            Match.provider.in_(LIVE_PROVIDERS),
+            Match.kickoff_utc >= at - timedelta(days=settings.prediction_history_days),
+            ~db.query(StatObservation.id)
+            .filter(StatObservation.match_id == Match.id)
+            .exists(),
+        )
+        .all()
+    )
+    counts = {"recent": 0, "older": 0}
+    for match_id, kickoff in rows:
+        recent = utc(kickoff) >= at - timedelta(days=recent_days)
+        priority = base if recent else base + 10
+        counts["recent" if recent else "older"] += 1
+        job = db.get(StatisticsJob, match_id)
+        if job is None:
+            db.add(StatisticsJob(match_id=match_id, priority=priority, next_attempt=at))
+        elif job.priority > priority and job.priority >= 100:
+            job.priority = priority
+    db.commit()
+    return counts
 
 
 def enqueue_history(db):
@@ -56,12 +101,21 @@ def run_batch(db, max_requests=100):
     if remaining < 2:
         return {"reason": "daily_budget_reserved", "written": 0}
     at = now_utc()
-    jobs = (
-        db.query(StatisticsJob)
-        .filter(
-            StatisticsJob.next_attempt <= at,
-            StatisticsJob.priority < 100,
+    allowed = [
+        c.strip()
+        for c in settings.statistics_worker_competitions.split(",")
+        if c.strip()
+    ]
+    query = db.query(StatisticsJob).filter(
+        StatisticsJob.next_attempt <= at,
+        StatisticsJob.priority < 100,
+    )
+    if allowed:
+        query = query.join(Match, Match.id == StatisticsJob.match_id).filter(
+            Match.competition_id.in_(allowed)
         )
+    jobs = (
+        query
         .order_by(
             StatisticsJob.priority, StatisticsJob.attempts, StatisticsJob.match_id
         )
@@ -107,7 +161,14 @@ def run_batch(db, max_requests=100):
             job.attempts += 1
             job.state = "retry"
             job.outcome = attempt.outcome
-            job.next_attempt = at + timedelta(hours=24)
+            # The provider's answer for a played match does not change, so a miss
+            # waits a long time; transient failures retry after a day.
+            no_data = attempt.outcome in ("no_statistics", "unmapped_or_unsupported")
+            job.next_attempt = at + (
+                timedelta(days=settings.statistics_no_data_retry_days)
+                if no_data
+                else timedelta(hours=24)
+            )
     db.commit()
     return {
         "plan": status.get("subscription", {}).get("plan"),
@@ -222,7 +283,17 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--max-requests", type=int, default=100)
+    parser.add_argument(
+        "--top-flight",
+        action="store_true",
+        help="Backfill top-flight domestic leagues only and ignore other queued jobs.",
+    )
+    parser.add_argument(
+        "--max-batches", type=int, default=0, help="Stop after this many batches (0 = run on)."
+    )
     args = parser.parse_args()
+    if args.top_flight:
+        settings.statistics_worker_competitions = ",".join(TOP_FLIGHT)
     initialize_schema(engine)
     # Dedicated connection holds the advisory lock across batch commits.
     with engine.connect() as lock:
@@ -232,10 +303,15 @@ def main():
         ):
             raise SystemExit("Statistics worker already running")
         last_refresh = 0
+        batches = 0
+        if args.top_flight:
+            with SessionLocal() as db:
+                print(json.dumps({"backfill_queued": enqueue_backfill(db, TOP_FLIGHT)}), flush=True)
         while True:
             try:
                 with SessionLocal() as db:
-                    enqueue_history(db)
+                    if not args.top_flight:
+                        enqueue_history(db)
                     result = run_batch(db, args.max_requests)
                     if (
                         result.get("written", 0)
@@ -248,7 +324,8 @@ def main():
                     print(json.dumps(result), flush=True)
             except httpx.HTTPError:
                 print(json.dumps({"reason": "provider_connection_failed"}), flush=True)
-            if args.once:
+            batches += 1
+            if args.once or (args.max_batches and batches >= args.max_batches):
                 break
             time.sleep(60)
 
