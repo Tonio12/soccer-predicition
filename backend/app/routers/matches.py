@@ -45,6 +45,22 @@ def get_matches(
     return Response(content=snapshot.body, media_type="application/json", headers=headers)
 
 
+@router.get("/board")
+def get_board(
+    request: Request,
+    timeZone: str = Query(default="UTC"),
+    db: Session = Depends(get_db),
+):
+    """Today's ranked best pick per match and ready-made slips, built by the scheduler."""
+    from app.services import board
+
+    body, etag, generated = board.board_snapshot(db, timeZone)
+    headers = {"ETag": etag, "X-Generated-At": generated.isoformat()}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(content=body, media_type="application/json", headers=headers)
+
+
 @router.get("/matches/{match_id}", response_model=MatchBundleOut)
 def get_match(match_id: str, db: Session = Depends(get_db)):
     match = (

@@ -42,7 +42,12 @@ def fresh_read_caches(monkeypatch):
     from app.services import campaigns, catalog_cache
 
     monkeypatch.setattr("app.config.settings.candidate_cache_seconds", 0)
+    from app.services import board
+
     campaigns.clear_candidate_cache()
+    board.clear_cache()
+    board.clear_boards()
     catalog_cache.clear()
     yield
     catalog_cache.clear()
+    board.clear_boards()

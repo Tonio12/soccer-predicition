@@ -632,6 +632,29 @@ def _day_unlocked(db: Session, time_zone: str, day: str) -> bool:
     return day <= _tomorrow_key(time_zone)
 
 
+def _day_pool(
+    db: Session,
+    time_zone: str,
+    day: str,
+    rules: BuildRules,
+    cached: bool,
+):
+    """Usable ranked candidates for one local day, one entry per real fixture."""
+    from app.services import board
+
+    fetch = board.cached_candidates if cached else (lambda d, m: board.candidates_for(d, m))
+    matches = [m for m in _scheduled_on_date(db, time_zone, day) if rules.allows_match(m)]
+    every = {m.id: fetch(db, m) for m in matches}
+    priced = {mid for mid, options in every.items() if options}
+    unique = board.dedupe_matches(matches, priced)
+    pool = {}
+    for match in unique:
+        options = [c for c in every[match.id] if board.allows(rules, c)]
+        if options:
+            pool[match.id] = options
+    return pool, unique, every
+
+
 def _pick_legs(
     db: Session,
     time_zone: str,
@@ -640,15 +663,30 @@ def _pick_legs(
     rules: BuildRules | None = None,
     cached: bool = False,
 ) -> list[SlipPick]:
+    """Legs for one campaign day: the best combination within 10% of the target, else none."""
+    from app.services import board
+
     rules = rules or BuildRules()
-    groups: list[list[SlipPick]] = []
-    for match in _scheduled_on_date(db, time_zone, day):
-        if not rules.allows_match(match):
-            continue
-        ranked = _match_ranked_picks(db, match, rules=rules, cached=cached)
-        if ranked:
-            groups.append(ranked)
-    return _choose_slip(groups, target)
+    pool, matches, _ = _day_pool(db, time_zone, day, rules, cached)
+    slip, _reach = board.closest_slip(pool, target)
+    if slip is None or abs(log(slip.product / target)) > 0.10:
+        return []
+    by_id = {m.id: m for m in matches}
+    return [
+        SlipPick(
+            match=by_id[c.match_id],
+            market=c.market,
+            selection=c.selection,
+            book=c.book,
+            odds=c.odds,
+            model_p=c.probability,
+            lower_p=c.lower,
+            forecast_id=c.forecast_id,
+            quote_id=c.quote_id,
+            validated=c.tested,
+        )
+        for c in sorted(slip.legs, key=lambda leg: leg.kickoff_utc)
+    ]
 
 
 def _write_day_legs(
@@ -687,7 +725,7 @@ def _write_day_legs(
                 book=pick.book,
                 published_at=at,
                 kickoff_utc=pick.match.kickoff_utc,
-                policy_version="min70-value-validated-v4",
+                policy_version="ranked-closest-v1",
                 probability_lower=pick.lower_p,
             )
         )
@@ -854,155 +892,36 @@ def create_campaign(
     return _load_campaign(db, campaign.id)
 
 
-def _leg_preview(pick: SlipPick) -> dict:
-    lower = pick.lower_p
+def _leg_public(c) -> dict:
     return {
-        "matchId": pick.match.id,
-        "label": _selection_label(pick.match, pick.market, pick.selection),
-        "market": pick.market,
-        "family": pick.family,
-        "selection": pick.selection,
-        "book": pick.book,
-        "odds": pick.odds,
-        "probability": pick.model_p,
-        "probabilityLower": lower,
-        "validated": pick.validated,
-        # Every published leg already passed the value screen; kept explicit for the UI.
-        "valuePasses": lower is None or lower * pick.odds >= 1 + settings.selection_min_ev,
+        "matchId": c.match_id,
+        "label": f"{c.label} · {c.pick}",
+        "market": c.market,
+        "family": c.family,
+        "selection": c.selection,
+        "pick": c.pick,
+        "book": c.book,
+        "odds": c.odds,
+        "probability": c.probability,
+        "probabilityLower": c.lower,
+        "validated": c.tested,
+        "enoughData": c.enough_data,
+        "valuePasses": c.good_value,
     }
 
 
-def _unreachable_message(
-    db: Session, time_zone: str, day: str, target: float, rules: BuildRules
-) -> str:
-    """Say why no slip exists for these choices; never relax the rules to find one."""
-    matches = [m for m in _scheduled_on_date(db, time_zone, day) if rules.allows_match(m)]
-    if not matches:
-        if rules.pinned_matches:
-            return "None of your pinned matches are scheduled on this day."
-        if rules.competitions:
-            return "None of your chosen leagues have scheduled matches on this day."
-        return "No scheduled matches on this day."
-    ranked = [_match_ranked_picks(db, m, rules=rules, cached=True) for m in matches]
-    ranked = [r for r in ranked if r]
-    if not ranked:
-        at = now_utc()
-        hours = settings.campaign_odds_max_age_minutes // 60
-        priced = [
-            m
-            for m in matches
-            if latest_batches(db, m.id, at, max_age_minutes=settings.campaign_odds_max_age_minutes,
-        by_capture=True)
-        ]
-        if not priced:
-            return (
-                f"None of the {len(matches)} matches on this day has a bookmaker price newer "
-                f"than {hours} hours. Prices refresh when the app updates; try again later."
-            )
-        if not rules.include_unvalidated:
-            early = sum(
-                len(_match_ranked_picks(db, m, rules=replace(rules, include_unvalidated=True), cached=True))
-                for m in priced
-            )
-            if early:
-                return (
-                    f"{early} picks pass the 70% chance and good-value tests, but they are all "
-                    "early estimates (not enough past results to trust yet). Turn on "
-                    '"Include early estimates" to use them, or wait until more markets have '
-                    "been tested on past results."
-                )
-        thin = [f for f in rules.markets if f in THIN_FAMILIES]
-        hint = (
-            ' Corners and shots are early estimates; turn on "Include early estimates" to use them.'
-            if thin and not rules.include_unvalidated
-            else ""
-        )
-        tested = (
-            " Only markets tested on past results are used unless you include early estimates."
-            if not rules.include_unvalidated
-            else ""
-        )
-        return (
-            f"{len(priced)} matches have fresh prices, but none of your choices clear the bar "
-            "(a model chance of at least 70% and good value at the price)." + tested + hint
-        )
-    best = 0.0
-    for book in {p.book for group in ranked for p in group}:
-        tops = sorted(
-            (
-                max(p.odds for p in group if p.book == book)
-                for group in ranked
-                if any(p.book == book for p in group)
-            ),
-            reverse=True,
-        )[: leg_limit(target)]
-        if len(tops) >= 2:
-            best = max(best, prod(tops))
-    if best and best < target:
-        return (
-            f"From your choices the highest combined odds reachable is about {best:.2f}, "
-            f"below your target of {target:.2f}. Add markets or leagues, or lower the target."
-        )
-    return (
-        f"No combination of distinct matches from your choices lands between {target:.2f} "
-        f"and {target * 1.10:.2f}. Try a nearby target or allow more markets."
-    )
+def _slip_item(day: str, slip, target: float) -> dict:
+    from app.services import board
 
-
-FUNNEL_LABELS = (
-    ("no_forecast", "have no forecast yet"),
-    ("odds_range", "have odds outside 1.05 to 4.00"),
-    ("screen:insufficient_data", "don't have enough past data for that market"),
-    ("screen:insufficient_value", "aren't good value at the price"),
-    ("min_p", "have a model chance below 70%"),
-)
-
-
-def _funnel(db: Session, time_zone: str, day: str, rules: BuildRules) -> dict:
-    """Plain-words account of which rule removed how many priced picks for one day."""
-    matches = [m for m in _scheduled_on_date(db, time_zone, day) if rules.allows_match(m)]
-    totals: dict[str, int] = {}
-    fresh = 0
-    passing: list[SlipPick] = []
-    for match in matches:
-        pool, counts = _pool_for(db, match)
-        seen = False
-        for (family, key), n in counts.items():
-            if not rules.allows_family(family):
-                continue
-            if family in THIN_FAMILIES and not rules.include_unvalidated:
-                key = "early_family" if key != "priced" else key
-            totals[key] = totals.get(key, 0) + n
-            seen = seen or key == "priced"
-        fresh += 1 if seen else 0
-        passing.extend(p for p in pool if rules.allows_family(p.family))
-    other = sum(n for k, n in totals.items() if k.startswith("screen:") and k not in dict(FUNNEL_LABELS))
-    removed = [
-        {"rule": key, "label": label, "count": totals.get(key, 0)}
-        for key, label in FUNNEL_LABELS
-        if totals.get(key, 0)
-    ]
-    if other:
-        removed.append({"rule": "other_checks", "label": "fail other safety checks", "count": other})
-    early_left_out = 0 if rules.include_unvalidated else sum(1 for p in passing if not p.validated)
-    if early_left_out:
-        removed.append(
-            {
-                "rule": "early_estimates",
-                "label": "pass every number test but are early estimates (left out)",
-                "count": early_left_out,
-            }
-        )
-    usable = [p for p in passing if p.validated or rules.include_unvalidated]
+    public = board.slip_public(slip, target)
     return {
         "day": day,
-        "matches": len(matches),
-        "matchesWithFreshPrice": fresh,
-        "pricesChecked": totals.get("priced", 0),
-        "removed": removed,
-        "passing": len(usable),
-        "passingMatches": len({p.match.id for p in usable}),
-        "earlyEstimatesAvailable": early_left_out,
+        "legs": [_leg_public(c) for c in slip.legs],
+        "combinedOdds": public["combinedOdds"],
+        "jointProbability": slip.joint,
+        "book": slip.book,
+        "onTarget": public["onTarget"],
+        "offTargetPercent": public["offTargetPercent"],
     }
 
 
@@ -1013,68 +932,99 @@ def preview_campaign(
     time_zone: str,
     rules: BuildRules | None = None,
 ) -> dict:
-    """What a campaign with these choices would publish now. Nothing is stored."""
+    """What a campaign with these choices would publish now: the closest achievable
+    combination per day, or the exact reason the target is out of reach. Stores nothing."""
+    from app.services import board
+    from app.services.odds_refresher import odds_health
+
     rules = rules or BuildRules()
     target = round(max(MIN_TARGET, min(target_odds, MAX_TARGET)), 2)
     length = max(1, min(int(days), MAX_DAYS))
-    start = first_fillable_day(db, time_zone, target, rules, cached=True)
-    out_days = []
-    message = None
+    start = first_open_day(db, time_zone)
+    for offset in range(0, 3):
+        day = _shift_day(start, offset)
+        if not _day_unlocked(db, time_zone, day):
+            break
+        pool, _m, _e = _day_pool(db, time_zone, day, rules, True)
+        slip, _ = board.closest_slip(pool, target)
+        if slip and abs(log(slip.product / target)) <= board.TOLERANCE:
+            start = day
+            break
+    slips, reason, first = [], None, None
     for offset in range(min(length, 7)):
         day = _shift_day(start, offset)
         if not _day_unlocked(db, time_zone, day):
             break
-        picked = _pick_legs(db, time_zone, day, target, rules, cached=True)
-        if picked:
-            out_days.append(
-                {
-                    "day": day,
-                    "legs": [_leg_preview(p) for p in picked],
-                    "combinedOdds": round(_product(picked), 3),
-                    "jointProbability": _joint_p(picked),
-                    "book": picked[0].book,
-                }
-            )
-        elif offset == 0:
-            message = _unreachable_message(db, time_zone, day, target, rules)
-    from app.services.odds_refresher import odds_health
-
+        pool, matches, every = _day_pool(db, time_zone, day, rules, True)
+        slip, reach = board.closest_slip(pool, target)
+        if offset == 0:
+            first = (day, pool, matches, every)
+            reason = board.unreachable_reason(pool, target, reach, slip)
+            if not any(every.values()):
+                hours = settings.campaign_odds_max_age_minutes // 60
+                reason = (
+                    f"None of the {len(matches)} matches on this day has a bookmaker price newer "
+                    f"than {hours} hours. Prices refresh automatically; try again soon."
+                    if matches
+                    else "None of your pinned matches are scheduled on this day."
+                    if rules.pinned_matches
+                    else "None of your chosen leagues have scheduled matches on this day."
+                    if rules.competitions
+                    else "No scheduled matches on this day."
+                )
+        if slip:
+            slips.append(_slip_item(day, slip, target))
+    on_target = [s for s in slips if s["onTarget"]]
     health = odds_health(db)
-    funnel = _funnel(db, time_zone, start, rules)
-    with_early = None
-    if not out_days and not rules.include_unvalidated and funnel["earlyEstimatesAvailable"]:
-        relaxed = replace(rules, include_unvalidated=True)
-        early_day = first_fillable_day(db, time_zone, target, relaxed, cached=True)
-        early_picked = _pick_legs(db, time_zone, early_day, target, relaxed, cached=True)
-        with_early = {
-            "feasible": bool(early_picked),
-            "slip": None
-            if not early_picked
-            else {
-                "day": early_day,
-                "legs": [_leg_preview(p) for p in early_picked],
-                "combinedOdds": round(_product(early_picked), 3),
-                "jointProbability": _joint_p(early_picked),
-                "book": early_picked[0].book,
-            },
+    funnel = None
+    if first:
+        day, pool, matches, every = first
+        everything = [c for m in matches for c in every.get(m.id, [])]
+        left_out_thin = sum(
+            1 for c in everything if c.family in THIN_FAMILIES and not rules.include_unvalidated
+        )
+        outside_choice = sum(
+            1
+            for c in everything
+            if not board.allows(replace(rules, include_unvalidated=True), c)
+        )
+        removed = []
+        if outside_choice:
+            removed.append(
+                {"rule": "your_choices", "label": "are outside your chosen markets, leagues or matches", "count": outside_choice}
+            )
+        if left_out_thin:
+            removed.append(
+                {"rule": "early_estimates", "label": "are corners or shots, left out while the early-estimate switch is off", "count": left_out_thin}
+            )
+        funnel = {
+            "day": day,
+            "matches": len(matches),
+            "matchesWithFreshPrice": sum(1 for m in matches if every.get(m.id)),
+            "pricesChecked": len(everything),
+            "removed": removed,
+            "passing": sum(len(v) for v in pool.values()),
+            "passingMatches": len(pool),
+            "earlyEstimatesAvailable": left_out_thin,
         }
     return {
+        "feasible": bool(on_target),
+        "message": None if on_target else reason,
+        "slips": slips,
+        "closest": slips[0] if slips and not on_target else None,
         "funnel": funnel,
-        "withEarlyEstimates": with_early,
-        "feasible": bool(out_days),
-        "slips": out_days,
+        "withEarlyEstimates": None,
         "pricesNewestAt": health["newestPriceAt"],
         "pricesNewestAgeMinutes": health["newestPriceAgeMinutes"],
         "pricesStale": health["status"] == "stale",
-        "message": message if not out_days else None,
         "targetOdds": target,
         "days": length,
-        "daysPreviewed": len(out_days),
-        "unvalidatedIncluded": any(not leg["validated"] for d in out_days for leg in d["legs"]),
+        "daysPreviewed": len(slips),
+        "unvalidatedIncluded": any(not leg["validated"] for item in slips for leg in item["legs"]),
         "note": (
-            "Later days open as their dates approach, from the prices then. "
-            "Combined odds are the product of legs from distinct matches; "
-            "the joint probability is discounted for shared model error."
+            "Later days open as their dates approach, from the prices then. Combined odds are "
+            "the product of legs from distinct matches; the joint chance is reduced for shared "
+            "model error. Early estimates are labelled and are not a proven edge."
         ),
         "rules": rules.to_json(),
         "correlationDiscountBasis": leg_correlation_discount()[1],

@@ -1,0 +1,112 @@
+"""Ranked picks and slips: ranking, de-duplication, closest combination, the board endpoint."""
+
+import math
+
+import pytest
+from starlette.requests import Request
+
+from app.models import Match, ProviderFixture, Team
+from app.services import board
+from app.services.evidence import now_utc
+from test_campaign_rules import _unvalidated
+from test_model_engine import fixture, forecast, prices
+
+
+def cand(mid, odds, p, tested=True, enough=True, good=False, book="Bet365", market="1x2", sel="home"):
+    return board.Candidate(mid, f"{mid} vs x", mid, "x", "c", "C", "2026-01-01T00:00:00+00:00", market,
+                           board._family(market), sel, sel, book, odds, p, None, tested, enough, good,
+                           p * odds - 1, board.rank_score(p, odds, tested, enough, good), 1, 1)
+
+
+def test_rank_score_prefers_tested_data_backed_good_value_picks():
+    base = board.rank_score(0.70, 1.60, True, True, False)
+    assert board.rank_score(0.70, 1.60, False, True, False) == pytest.approx(base - 0.05)
+    assert board.rank_score(0.70, 1.60, True, False, False) == pytest.approx(base - 0.05)
+    assert board.rank_score(0.70, 1.60, True, True, True) == pytest.approx(base + 0.03)
+    assert board.rank_score(0.90, 1.20, True, True, False) < board.rank_score(0.90, 1.50, True, True, False)
+
+
+def test_best_pick_per_match_is_listed_best_first_and_nothing_is_dropped_for_being_untested():
+    pool = {
+        "a": [cand("a", 1.5, 0.62, tested=False), cand("a", 2.2, 0.40)],
+        "b": [cand("b", 1.7, 0.66)],
+        "c": [cand("c", 1.9, 0.52, tested=False, enough=False)],
+    }
+    best = board.best_per_match(pool)
+    assert [c.match_id for c in best] == ["b", "a", "c"]
+    assert [c.tested for c in best] == [True, False, False]
+
+
+def test_closest_slip_hits_a_reachable_target_with_distinct_matches_and_one_book():
+    pool = {m: [cand(m, 1.4, 0.7), cand(m, 1.6, 0.6, sel="away")] for m in "abcd"}
+    slip, reach = board.closest_slip(pool, 2.0)
+    assert slip and abs(math.log(slip.product / 2.0)) <= board.TOLERANCE
+    assert len({c.match_id for c in slip.legs}) == len(slip.legs) >= 2
+    assert len({c.book for c in slip.legs}) == 1
+    assert reach >= slip.product
+
+
+def test_unreachable_target_returns_the_closest_with_the_exact_reason():
+    pool = {m: [cand(m, 1.3, 0.75)] for m in "ab"}
+    slip, reach = board.closest_slip(pool, 6.0)
+    assert slip and slip.product == pytest.approx(1.69)
+    reason = board.unreachable_reason(pool, 6.0, reach, slip)
+    assert "1.69" in reason and "6.00" in reason
+    assert board.unreachable_reason(pool, 1.7, reach, slip) is None
+
+
+def test_a_single_priced_match_cannot_make_a_combination():
+    slip, _ = board.closest_slip({"a": [cand("a", 1.5, 0.7)]}, 1.5)
+    assert slip is None
+    assert "Fewer than two" in board.unreachable_reason({"a": [cand("a", 1.5, 0.7)]}, 1.5, 0.0, None)
+
+
+def test_a_fixture_listed_by_two_providers_appears_once_with_its_price(db):
+    priced = fixture(db, "af-1")
+    db.get(Team, "a").name = "Wolverhampton Wanderers"
+    db.get(Team, "b").name = "Bolton Wanderers"
+    db.flush()
+    twin = Match(id="fd-1", competition_id="league", home_team_id="a", away_team_id="b",
+                 kickoff_utc=priced.kickoff_utc, status="scheduled", updated_at=now_utc(), provider="football-data")
+    db.add(twin)
+    db.commit()
+    db.refresh(priced)
+    for m in (priced, twin):
+        m.home_team = db.get(Team, "a")
+        m.away_team = db.get(Team, "b")
+    kept = board.dedupe_matches([twin, priced], {"af-1"})
+    assert [m.id for m in kept] == ["af-1"]
+
+
+def make_day(db, n=4):
+    for i in range(n):
+        match = fixture(db, f"bd{i}", offset=3 + i)
+        prices(db, match)
+        (forecast if i % 2 == 0 else _unvalidated)(db, match)
+    db.commit()
+
+
+def test_board_has_a_pick_for_every_priced_match_and_ready_made_slips(db):
+    make_day(db)
+    result = board.build_board(db)
+    assert result["matchesWithPrice"] == len(result["picks"]) >= 2
+    assert {s["name"] for s in result["slips"]} == {"Safer", "Balanced", "Bigger"}
+    balanced = [s for s in result["slips"] if s["name"] == "Balanced"][0]
+    assert balanced["legs"] and balanced["combinedOdds"] > 1.5
+    # Early estimates appear, honestly labelled, rather than being dropped.
+    assert any(not p["tested"] for p in result["picks"])
+    assert all("Early" not in p["pick"] for p in result["picks"])
+
+
+def test_board_endpoint_serves_a_snapshot_and_304(db):
+    from app.routers.matches import get_board
+
+    make_day(db)
+
+    def req(etag=None):
+        return Request({"type": "http", "headers": [(b"if-none-match", etag.encode())] if etag else []})
+
+    first = get_board(req(), "UTC", db)
+    assert first.status_code == 200 and b'"slips"' in first.body
+    second = get_board(req(first.headers["etag"]), "UTC", db)
+    assert second.status_code == 304

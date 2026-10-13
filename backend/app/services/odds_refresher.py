@@ -263,9 +263,13 @@ def _refresh_read_models(session_factory, db: Session) -> None:
     from app.services import campaigns, catalog_cache
 
     try:
+        from app.services import board
+
         regenerate_stale_forecasts(db)
         campaigns.clear_candidate_cache()
-        campaigns.warm_candidate_cache(db)
+        board.clear_cache()
+        board.warm(db)
+        board.rebuild_boards(db)
         if catalog_cache.get((None, None, "UTC")) is None:
             catalog_cache.build_now(db, (None, None, "UTC"))  # first cycle after start-up
         catalog_cache.rebuild_known(session_factory)

@@ -64,7 +64,7 @@ def test_excluded_markets_never_fill_a_slip(db):
     two_matches(db)
     result = preview_campaign(db, 2.0, 1, "UTC", BuildRules(markets=("btts",)))
     assert not result["feasible"]
-    assert "none of your choices" in result["message"]
+    assert "no priced selections" in result["message"]
 
 
 def test_excluded_leagues_never_fill_a_slip(db):
@@ -83,17 +83,28 @@ def test_pinned_matches_restrict_the_pool_and_explain_when_the_target_is_out_of_
     assert result["message"]
 
 
-def test_unvalidated_markets_need_an_explicit_toggle_and_are_labelled(db):
+def test_early_estimates_are_included_by_default_and_labelled(db):
     for mid in ("ua", "ub"):
         match = fixture(db, mid)
         prices(db, match)
         _unvalidated(db, match)
     db.commit()
-    blocked = preview_campaign(db, 2.0, 1, "UTC")
-    assert not blocked["feasible"]
-    assert "early estimates" in blocked["message"] and "pass the 70%" in blocked["message"]
-    result = preview_campaign(db, 2.0, 1, "UTC", BuildRules(include_unvalidated=True))
+    result = preview_campaign(db, 2.0, 1, "UTC")
     assert result["feasible"] and result["unvalidatedIncluded"]
+    assert all(not leg["validated"] for leg in result["slips"][0]["legs"])
+
+
+def test_corners_and_shots_need_the_explicit_switch():
+    from app.services.board import Candidate, allows
+
+    def cand(family):
+        return Candidate("m", "A vs B", "A", "B", "c", "C", "2026-01-01T00:00:00+00:00", f"{family}_ou_9.5",
+                         family, "over", "Over", "Bet365", 1.8, 0.6, 0.55, False, False, False, 0.08, 0.5, 1, 1)
+
+    assert allows(BuildRules(), cand("goals")) and allows(BuildRules(), cand("1x2"))
+    assert not allows(BuildRules(), cand("corners")) and not allows(BuildRules(), cand("shots"))
+    assert allows(BuildRules(include_unvalidated=True), cand("corners"))
+    assert not allows(BuildRules(markets=("goals",), include_unvalidated=True), cand("corners"))
 
 
 def test_created_campaign_remembers_its_rules(db):
@@ -123,7 +134,7 @@ def test_stale_prices_are_named_as_the_reason(db):
     _age_capture(db, 900)
     result = preview_campaign(db, 2.0, 1, "UTC")
     assert not result["feasible"]
-    assert "bookmaker price newer than 6 hours" in result["message"]
+    assert "price newer than 6 hours" in result["message"]
 
 
 def test_copy_uses_plain_words_not_validation_jargon(db):
@@ -132,22 +143,27 @@ def test_copy_uses_plain_words_not_validation_jargon(db):
     assert "validated" not in text.lower()
 
 
-def test_preview_funnel_says_which_rule_removed_how_many(db):
+def test_preview_funnel_counts_what_was_checked_and_what_the_choices_left_out(db):
     for mid in ("fa", "fb"):
         match = fixture(db, mid)
         prices(db, match)
-        _unvalidated(db, match)
+        forecast(db, match)
     db.commit()
-    result = preview_campaign(db, 2.0, 1, "UTC")
+    result = preview_campaign(db, 2.0, 1, "UTC", BuildRules(markets=("btts",)))
     funnel = result["funnel"]
     assert funnel["matches"] == 2 and funnel["matchesWithFreshPrice"] == 2
-    assert funnel["pricesChecked"] >= 2
-    early = [r for r in funnel["removed"] if r["rule"] == "early_estimates"]
-    assert early and early[0]["count"] >= 2 and funnel["passing"] == 0
-    # The same picks are on offer with one tap, labelled as early estimates.
-    option = result["withEarlyEstimates"]
-    assert option["feasible"] and not result["feasible"]
-    assert all(not leg["validated"] for leg in option["slip"]["legs"])
+    assert funnel["pricesChecked"] >= 2 and funnel["passing"] == 0
+    assert [r for r in funnel["removed"] if r["rule"] == "your_choices"][0]["count"] >= 2
+    assert not result["feasible"] and result["message"]
+
+
+def test_the_closest_combination_is_returned_when_the_target_is_out_of_reach(db):
+    two_matches(db)
+    result = preview_campaign(db, 9.0, 1, "UTC")
+    assert not result["feasible"]
+    assert result["closest"] and result["closest"]["onTarget"] is False
+    assert result["closest"]["combinedOdds"] < 9.0
+    assert "closest is" in result["message"]
 
 
 def test_no_early_estimate_option_when_the_user_already_included_them(db):

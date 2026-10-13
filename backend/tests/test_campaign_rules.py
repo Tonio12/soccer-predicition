@@ -30,7 +30,7 @@ def _unvalidated(db, match):
     return row
 
 
-def test_unvalidated_forecasts_supply_no_campaign_legs_by_default(db):
+def test_early_estimates_fill_campaigns_but_the_strict_pool_still_excludes_them(db):
     assert settings.campaign_require_validated is True
     for mid in ("plain-a", "plain-b"):
         match = fixture(db, mid)
@@ -40,8 +40,10 @@ def test_unvalidated_forecasts_supply_no_campaign_legs_by_default(db):
     from app.models import Match
 
     assert _match_ranked_picks(db, db.get(Match, "plain-a")) == []
+    # The ranked flow includes early estimates in goals, 1X2 and BTTS, labelled as such.
     campaign = create_campaign(db, 2.0, 1, "UTC")
-    assert serialize_campaign(db, campaign, "UTC").legs == []
+    legs = serialize_campaign(db, campaign, "UTC").legs
+    assert len(legs) == 2 and all(leg.validated is False for leg in legs)
 
 
 def test_validated_forecasts_still_build_a_slip(db):
