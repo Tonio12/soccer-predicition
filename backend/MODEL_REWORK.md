@@ -58,3 +58,32 @@ No new goals, corners or shots models and no opponent-adjusted baseline. What th
 suggests: the biggest lever is more stored corner and shot stats (n=50 cannot validate
 anything), then a validated artifact for BTTS and goals totals, where nothing is served
 from one yet.
+
+## Round 2
+
+Fresh pooled goals fit (train_pooled, as of 2026-10-13, 1,586 held-out fixtures) against the
+baseline, paired 95% interval of log-loss difference (negative favours the fit), plus the
+bookmaker benchmark on about 280 priced fixtures per market:
+
+| Market | Fit | Baseline | vs baseline 95% | vs bookmaker 95% | Promoted |
+|---|---|---|---|---|---|
+| 1x2 | 1.0393 | 1.0931 | -0.078 to -0.032 | +0.030 to +0.184 (worse) | no |
+| BTTS | 0.6877 | 0.6916 | -0.011 to +0.002 | -0.014 to +0.023 | no |
+| Goals 1.5 | 0.5282 | 0.5369 | -0.020 to +0.002 | +0.004 to +0.047 (worse) | no |
+| Goals 2.5 | 0.6849 | 0.6979 | -0.026 to -0.003 | -0.005 to +0.036 | no |
+| Goals 3.5 | 0.6115 | 0.6247 | -0.025 to -0.002 | -0.012 to +0.035 | no |
+
+Finding: with enough priced fixtures the bookmaker benchmark is now available, and no
+market beats it. 1x2 and goals 1.5 are significantly worse than the market, so the earlier
+1x2 validation held only because the benchmark was "unavailable". Nothing was promoted.
+New artifacts were written unpromoted; the 15-16 Sep artifacts stay as they were, so
+treat the 1x2 "validated" flag as optimistic.
+
+- H2H cap: `h2h_blend_max_weight` and `goals_ou_h2h_blend_max_weight` lowered to 0.10.
+- Opponent-strength baseline and promoted-team starting rating: skipped. The pooled fit
+  already adjusts for opponent strength and beats the baseline by a wide margin yet still
+  loses to the market, so a new baseline variant would not change what can be validated.
+- Corners and shots: skipped (n=50).
+- Fresh layer backtest (`.local/backtests/round2.json`): log loss and Brier equal the
+  previous run (1x2 1.0231/0.6129, BTTS 0.6844/0.4914, goals 3.5 0.6034/0.4140). The
+  gated layer config is unchanged, so the H2H cap did not move these numbers.

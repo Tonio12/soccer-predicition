@@ -89,7 +89,7 @@ class Settings(BaseSettings):
     # Brief pause after a hard provider failure; never block other fixtures for an hour.
     statistics_provider_pause_seconds: int = 60
     h2h_refresh_hours: int = 24
-    h2h_blend_max_weight: float = 0.55
+    h2h_blend_max_weight: float = 0.10
     h2h_conflict_min_meetings: int = 4
     h2h_conflict_min_hits: int = 3
     h2h_conflict_min_rate: float = 0.6
@@ -110,7 +110,7 @@ class Settings(BaseSettings):
     # A side that scores a lot still allows Over even if the other is tight.
     # Easy Overs in an open game stay eligible; only the grind is withheld.
     goals_ou_tight_over_gap: float = 0.75
-    goals_ou_h2h_blend_max_weight: float = 0.20
+    goals_ou_h2h_blend_max_weight: float = 0.10
     # Cap API-Football statistic calls when enriching H2H meetings.
     h2h_statistics_request_limit: int = 5
     # A final score is public once the match is over, so archived results are dated
