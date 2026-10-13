@@ -512,6 +512,7 @@ def _selection_candidates(
                 status=status,
                 reason=reason,
                 isProMarket=is_pro_market(market),
+                validated=bool(forecast.evidence.get("validated", False)),
             )
         )
     out.sort(
@@ -553,6 +554,7 @@ def _headline_pick(db: Session, match: Match, at, batches: dict) -> HeadlinePick
         quotedOdds=best.quotedOdds,
         book=best.book,
         isProMarket=best.isProMarket,
+        validated=best.validated,
     )
 
 

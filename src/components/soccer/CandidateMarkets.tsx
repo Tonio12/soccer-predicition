@@ -1,8 +1,10 @@
 import { StyleSheet, View } from 'react-native';
 
+import { GlassCard } from '@/src/components/glass/GlassCard';
+import { StatusChip } from '@/src/components/glass/StatusChip';
 import { PlanGate } from '@/src/components/soccer/PlanGate';
 import { Text } from '@/src/components/ui/Text';
-import { color, radius, space } from '@/src/theme/tokens';
+import { space } from '@/src/theme/tokens';
 import type { MarketCandidate } from '@/src/types/football';
 
 type CandidateMarketsProps = {
@@ -10,12 +12,15 @@ type CandidateMarketsProps = {
   isPro: boolean;
 };
 
-const STATUS_LABEL: Record<string, string> = {
-  published: 'Published',
-  priced: 'Priced',
-  withheld: 'Withheld',
-  unpriced: 'Unpriced',
+const VALUE_CHIP: Record<string, { label: string; tone: 'good' | 'warn' | 'neutral' }> = {
+  published: { label: 'Value passes', tone: 'good' },
+  priced: { label: 'Priced, not selected', tone: 'neutral' },
+  withheld: { label: 'Value does not pass', tone: 'warn' },
+  unpriced: { label: 'No price', tone: 'neutral' },
 };
+
+/** Corners and shots have too little stored history to be validated. */
+const THIN_FAMILIES = new Set(['corners', 'shots']);
 
 export function CandidateMarkets({ candidates, isPro }: CandidateMarketsProps) {
   const visible = candidates.filter((item) => isPro || !item.isProMarket);
@@ -34,14 +39,20 @@ export function CandidateMarkets({ candidates, isPro }: CandidateMarketsProps) {
         </Text>
       ) : (
         visible.map((item) => (
-          <View key={`${item.market}-${item.selection}`} style={styles.card}>
-            <View style={styles.header}>
-              <Text variant="body" style={styles.flex}>
-                {item.label}
-              </Text>
-              <Text variant="caption" tone="secondary">
-                {STATUS_LABEL[item.status] ?? item.status}
-              </Text>
+          <GlassCard key={`${item.market}-${item.selection}`} style={styles.card}>
+            <Text variant="body">{item.label}</Text>
+            <View style={styles.chips}>
+              <StatusChip
+                label={item.validated ? 'Validated' : 'Unvalidated'}
+                tone={item.validated ? 'good' : 'warn'}
+              />
+              <StatusChip
+                label={VALUE_CHIP[item.status]?.label ?? item.status}
+                tone={VALUE_CHIP[item.status]?.tone ?? 'neutral'}
+              />
+              {THIN_FAMILIES.has(item.family) ? (
+                <StatusChip label="Not predictive: little data" tone="warn" />
+              ) : null}
             </View>
             {item.quotedOdds != null && item.book ? (
               <Text variant="bodySmall" tone="secondary">
@@ -57,7 +68,7 @@ export function CandidateMarkets({ candidates, isPro }: CandidateMarketsProps) {
                 {item.reason}
               </Text>
             ) : null}
-          </View>
+          </GlassCard>
         ))
       )}
       {!isPro && hiddenPro ? (
@@ -75,19 +86,11 @@ const styles = StyleSheet.create({
     gap: space[12],
   },
   card: {
-    backgroundColor: color.bg.surface,
-    borderColor: color.border.subtle,
-    borderRadius: radius.card,
-    borderWidth: 1,
     gap: space[8],
-    padding: space[16],
   },
-  header: {
-    alignItems: 'flex-start',
+  chips: {
     flexDirection: 'row',
-    gap: space[12],
-  },
-  flex: {
-    flex: 1,
+    flexWrap: 'wrap',
+    gap: space[8],
   },
 });

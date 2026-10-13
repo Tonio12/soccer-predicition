@@ -93,6 +93,7 @@ class CandidateOut(BaseModel):
     status: str
     reason: str | None = None
     isProMarket: bool = False
+    validated: bool = False
 
 
 class HeadlinePickOut(BaseModel):
@@ -104,6 +105,7 @@ class HeadlinePickOut(BaseModel):
     quotedOdds: float | None = None
     book: str | None = None
     isProMarket: bool = False
+    validated: bool = False
 
 
 class FormItemOut(BaseModel):

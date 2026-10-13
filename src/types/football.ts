@@ -190,6 +190,7 @@ export type MarketCandidate = {
   status: 'published' | 'priced' | 'withheld' | 'unpriced' | string;
   reason?: string | null;
   isProMarket?: boolean;
+  validated?: boolean;
 };
 
 export type HeadlinePick = {
@@ -201,6 +202,7 @@ export type HeadlinePick = {
   quotedOdds?: number | null;
   book?: string | null;
   isProMarket?: boolean;
+  validated?: boolean;
 };
 
 export type SameGameBuilderLeg = {

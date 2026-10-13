@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { GlassCard } from '@/src/components/glass/GlassCard';
+import { StatusChip } from '@/src/components/glass/StatusChip';
 import { TeamBadge } from '@/src/components/glass/TeamBadge';
 import { Icon } from '@/src/components/ui/Icon';
 import { Text } from '@/src/components/ui/Text';
@@ -112,10 +113,18 @@ export function MatchCard({ bundle, timeZone, saved, onToggleSave }: MatchCardPr
         onPress={() => router.push(`/match/${match.id}`)}
         style={styles.prediction}>
         <Icon name="pitch" color={color.accent.primary} size={layout.iconControl} />
-        <Text variant="caption" tone="secondary" style={styles.summary} numberOfLines={2}>
-          {stale ? 'Stale data · ' : ''}
-          {summary ?? 'Prediction not available for this match.'}
-        </Text>
+        <View style={styles.summary}>
+          <Text variant="caption" tone="secondary" numberOfLines={2}>
+            {stale ? 'Stale data · ' : ''}
+            {summary ?? 'Prediction not available for this match.'}
+          </Text>
+          {headlinePick ? (
+            <StatusChip
+              label={headlinePick.validated ? 'Validated model' : 'Unvalidated model'}
+              tone={headlinePick.validated ? 'good' : 'warn'}
+            />
+          ) : null}
+        </View>
         <Icon name="chevron" color={color.text.muted} size={layout.iconControl} />
       </Pressable>
     </GlassCard>
@@ -172,5 +181,5 @@ const styles = StyleSheet.create({
     paddingHorizontal: space[16],
     paddingVertical: space[8],
   },
-  summary: { flex: 1 },
+  summary: { flex: 1, gap: space[4] },
 });
