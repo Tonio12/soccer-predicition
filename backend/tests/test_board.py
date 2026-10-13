@@ -110,3 +110,29 @@ def test_board_endpoint_serves_a_snapshot_and_304(db):
     assert first.status_code == 200 and b'"slips"' in first.body
     second = get_board(req(first.headers["etag"]), "UTC", db)
     assert second.status_code == 304
+
+
+def test_twins_with_different_spellings_merge_but_other_fixtures_stay_apart(db):
+    from datetime import timedelta
+
+    for tid, name in (("tw", "Wolves"), ("tW", "Wolverhampton Wanderers FC"), ("tb", "Bolton Wanderers FC"),
+                      ("tx", "Wrexham AFC"), ("ty", "West Brom"), ("tz", "West Bromwich Albion FC")):
+        db.add(Team(id=tid, name=name))
+    fixture(db, "seed")  # creates the competition and base teams
+    at = now_utc() + timedelta(hours=5)
+
+    def match(mid, home, away, provider, shift=0):
+        m = Match(id=mid, competition_id="league", home_team_id=home, away_team_id=away,
+                  kickoff_utc=at + timedelta(minutes=shift), status="scheduled", updated_at=now_utc(), provider=provider)
+        db.add(m)
+        db.flush()
+        m.home_team, m.away_team = db.get(Team, home), db.get(Team, away)
+        return m
+
+    a = match("af-w", "tw", "tb", "api-football")
+    b = match("fd-w", "tW", "tb", "football-data")
+    c = match("af-x", "tx", "ty", "api-football")
+    d = match("fd-x", "tx", "tz", "football-data")
+    other_day = match("fd-late", "tw", "tb", "football-data", shift=600)
+    kept = board.dedupe_matches([b, a, d, c, other_day], {"af-w", "af-x"})
+    assert {m.id for m in kept} == {"af-w", "af-x", "fd-late"}

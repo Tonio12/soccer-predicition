@@ -191,24 +191,41 @@ def allows(rules: BuildRules, c: Candidate) -> bool:
     return True
 
 
+def _loose_same_team(left: str, right: str) -> bool:
+    """Same club under two spellings ("Wolves" / "Wolverhampton Wanderers FC")."""
+    if names_match(left, right):
+        return True
+    from app.services.apifootball import _norm_tokens
+
+    for a in _norm_tokens(left):
+        for b in _norm_tokens(right):
+            if len(a) >= 4 and len(b) >= 4 and a[:4] == b[:4]:
+                return True
+    return False
+
+
+def same_fixture(a: Match, b: Match) -> bool:
+    """Two catalog rows for one real fixture: same competition and kickoff, same two clubs."""
+    if not (a.home_team and b.home_team and a.away_team and b.away_team):
+        return False
+    close = abs((utc(a.kickoff_utc) - utc(b.kickoff_utc)).total_seconds()) <= 15 * 60
+    if not close or a.competition_id != b.competition_id:
+        return False
+    home = _loose_same_team(a.home_team.name, b.home_team.name)
+    away = _loose_same_team(a.away_team.name, b.away_team.name)
+    exact = names_match(a.home_team.name, b.home_team.name) or names_match(
+        a.away_team.name, b.away_team.name
+    )
+    return (home and away) or exact
+
+
 def dedupe_matches(matches: list[Match], priced_ids: set[str]) -> list[Match]:
     """One entry per real fixture: the catalog can hold a football-data and an API-Football copy."""
     kept: list[Match] = []
     for match in sorted(
         matches, key=lambda m: (m.id not in priced_ids, m.provider != "api-football", m.id)
     ):
-        day = utc(match.kickoff_utc).date()
-        twin = False
-        for other in kept:
-            if (
-                utc(other.kickoff_utc).date() == day
-                and other.home_team and match.home_team and other.away_team and match.away_team
-                and names_match(other.home_team.name, match.home_team.name)
-                and names_match(other.away_team.name, match.away_team.name)
-            ):
-                twin = True
-                break
-        if not twin:
+        if not any(same_fixture(other, match) for other in kept):
             kept.append(match)
     return sorted(kept, key=lambda m: utc(m.kickoff_utc))
 
