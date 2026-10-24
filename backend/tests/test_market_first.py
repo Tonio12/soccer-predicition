@@ -95,7 +95,9 @@ def test_demo_fixture_is_model_only(db, market_first):
     assert row.evidence["basis"] == "model_only"
 
 
-def test_flag_off_keeps_the_current_numbers(db):
+def test_flag_off_keeps_the_current_numbers(db, monkeypatch):
+    monkeypatch.setattr("app.config.settings.market_first_enabled", False)
+    monkeypatch.setattr("app.config.settings.devig_method", "proportional")
     match = _priced_future(db)
     row = make_forecast(db, match, "1x2", now_utc())
     assert row.evidence["basis"] == "model_only"
@@ -129,3 +131,12 @@ def test_corners_and_shots_are_always_model_only(db, market_first):
     row = make_forecast(db, match, "corners_ou_10.5", now_utc())
     if row is not None:  # no stored corner history may mean no forecast at all
         assert row.evidence["basis"] == "model_only"
+
+
+def test_shipped_defaults_are_market_first_with_the_backtested_devig():
+    from app.config import Settings
+
+    defaults = Settings(_env_file=None)
+    assert defaults.market_first_enabled is True
+    assert defaults.devig_method == "shin"
+    assert defaults.blend_max_model_weight == pytest.approx(0.35)

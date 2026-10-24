@@ -150,3 +150,40 @@ Not done: `/v1/campaigns` (about 0.5 to 3 s) and match detail (0.2 to 0.9 s) are
 - New flow (`services/board.py`): every priced match gets its best available pick, scored and labelled (tested or early estimate, good value or not, little past data). Odds window 1.20 to 6.00. The score is a documented judgement (model chance, minus 0.05 each when untested or data-poor, plus 0.03 for value at the lower bound, minus a penalty for very short prices). Corners and shots stay out unless the user switches them on. Nothing claims an edge; the backtest found none against bookmakers.
 - Ready-made slips (Safer about 1.5, Balanced about 2.0, Bigger about 3.0) are the closest achievable combination of distinct matches from one bookmaker; the preview always returns the closest combination or the exact reason the target is out of reach. Campaigns publish from the same engine (evidence policy `ranked-closest-v1`, within 10% of the target).
 - Speed: the board is built by the price refresher and served from a snapshot (about 6 ms warm).
+
+## Round 5: market-first probabilities
+
+Design: `docs/superpowers/specs/2026-10-24-market-first-probabilities-design.md`. Raw output:
+`.local/backtests/round5-proportional/` and `round5-shin/` (not committed; goals family only).
+
+The headline probability is now the margin-free bookmaker consensus, blended with our model by a
+fitted weight that is served only if it clearly beats the price. Each pick is labelled `market`,
+`market+model` or `model_only`. Corners and shots are always `model_only`.
+
+Report block, priced fixtures only (n = 123 to 124 per market, so intervals are wide). Log loss,
+lower is better; the interval is the paired day-block 95% difference against the bookmaker
+(wholly above zero = worse than the price):
+
+| Market | Bookmaker | Old stack | vs bookmaker, 95% | Model only | vs bookmaker, 95% |
+|---|---|---|---|---|---|
+| 1x2 | 0.9347 | 0.9873 | +0.018 to +0.101 (worse) | 1.0105 | +0.028 to +0.139 (worse) |
+| BTTS | 0.6871 | 0.6810 | -0.030 to +0.018 | 0.6912 | -0.025 to +0.030 |
+| Goals 1.5 | 0.5540 | 0.5616 | -0.014 to +0.031 | 0.5652 | -0.006 to +0.035 |
+| Goals 2.5 | 0.6406 | 0.6680 | +0.008 to +0.054 (worse) | 0.6800 | +0.029 to +0.055 (worse) |
+| Goals 3.5 | 0.5924 | 0.6062 | -0.011 to +0.034 | 0.6097 | -0.010 to +0.046 |
+
+Figures are the Shin run. RPS tells the same story (1x2 bookmaker 0.1806, old stack 0.1951).
+
+- **No market earned a model share.** Every fitted weight is 0 (1x2: the pure price fits best;
+  the others: the blend did not clearly beat the price on the report block), so every priced
+  pick is `market` and served = the bookmaker consensus.
+- **Where the old stack was significantly worse than the price** (1x2, goals 2.5) the change is a
+  real gain. Elsewhere the old stack is not distinguishable from the price; BTTS and goals 1.5
+  point the other way by 0.006 and 0.008 log loss, within noise at this sample size.
+- **De-vig method:** Shin beats proportional on 1x2 by 0.0014 log loss (0.9347 vs 0.9361), above
+  the 0.001 threshold set in the plan, so Shin is the default. Two-way markets are identical.
+- **Rollout:** `market_first_enabled` is on by default. Set `MARKET_FIRST_ENABLED=false` to restore
+  the previous behaviour. Only about 120 settled priced fixtures per market exist so far; revisit the weights as
+  settled priced fixtures accumulate (about 300 per market).
+- Bookmakers available are Bet365, 1xBet and SportyBet; no sharp book such as Pinnacle, so the
+  consensus is the median of soft books.
