@@ -3,7 +3,7 @@ import { memo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { GlassCard } from '@/src/components/glass/GlassCard';
-import { basisLabel, isBookmakerBacked } from '@/src/lib/campaignBuilder';
+import { basisLabel, chanceWord } from '@/src/lib/campaignBuilder';
 import { StatusChip } from '@/src/components/glass/StatusChip';
 import { TeamBadge } from '@/src/components/glass/TeamBadge';
 import { Icon } from '@/src/components/ui/Icon';
@@ -41,7 +41,7 @@ function MatchCardView({ bundle, timeZone, saved, onToggleSave }: MatchCardProps
       : null;
   const modelLine = headlinePick
     ? headlinePercent != null && !/% (model probability|implied by)/.test(headlinePick.label)
-      ? `${headlinePick.label} · ${headlinePercent}% ${isBookmakerBacked(headlinePick) ? 'implied by the bookmaker price' : 'model probability'}`
+      ? `${headlinePick.label} · ${headlinePercent}% ${chanceWord(headlinePick.basis)}`
       : headlinePick.label
     : prediction && percents && !probabilitiesInvalid && prediction.predictedOutcome
       ? pickLine({
@@ -50,6 +50,7 @@ function MatchCardView({ bundle, timeZone, saved, onToggleSave }: MatchCardProps
           awayName: match.away.name,
           percent: percents[prediction.predictedOutcome],
           finished: match.status === 'finished',
+          basis: prediction.basis,
         })
       : withheldReason ?? null;
   const bookLine =

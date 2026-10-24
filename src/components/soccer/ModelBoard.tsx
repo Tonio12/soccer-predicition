@@ -52,7 +52,7 @@ function legCopy(book: string, odds: number, modelP?: number | null): string {
   if (modelP == null || !Number.isFinite(modelP)) {
     return price;
   }
-  return `${price} · ${Math.round(modelP * 100)}% model probability`;
+  return `${price} · ${Math.round(modelP * 100)}% chance`;
 }
 
 const styles = StyleSheet.create({

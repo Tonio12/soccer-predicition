@@ -2,6 +2,7 @@ import { Link } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
 import { Text } from '@/src/components/ui/Text';
+import { chanceWord } from '@/src/lib/campaignBuilder';
 import { dayStatusCopy, dayStatusTone, legStatusCopy, legStatusTone } from '@/src/lib/campaign';
 import { formatDateHeading, isoFromDateKey } from '@/src/lib/datetime';
 import { color, radius, space } from '@/src/theme/tokens';
@@ -71,7 +72,7 @@ export function CampaignTrack({ campaign, timeZone, compact = false, framed }: C
                 <Text variant="bodySmall" tone="secondary">
                   {day.book ?? campaign.book ?? 'Bet365'} {leg.fairOdds.toFixed(2)}
                   {leg.probability != null
-                    ? ` · ${Math.round(leg.probability * 100)}% model probability`
+                    ? ` · ${Math.round(leg.probability * 100)}% ${chanceWord(leg.basis)}`
                     : ''}
                 </Text>
                 <Text variant="caption" tone={legStatusTone(leg.status)}>

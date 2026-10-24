@@ -2,6 +2,7 @@ import { Link } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
 import { Text } from '@/src/components/ui/Text';
+import { chanceWord } from '@/src/lib/campaignBuilder';
 import { formatTimestamp } from '@/src/lib/datetime';
 import {
   areProbabilitiesValid,
@@ -32,9 +33,9 @@ export function PredictionSummary({
 }: PredictionSummaryProps) {
   if (headlinePick && Number.isFinite(headlinePick.probability)) {
     const percent = Math.min(99, Math.max(1, Math.round(headlinePick.probability * 100)));
-    const line = headlinePick.label.includes('% model probability')
+    const line = /% (model probability|implied by)/.test(headlinePick.label)
       ? headlinePick.label
-      : `${headlinePick.label} · ${percent}% model probability`;
+      : `${headlinePick.label} · ${percent}% ${chanceWord(headlinePick.basis)}`;
     return (
       <View style={styles.wrap}>
         <Text variant="h3">Headline pick</Text>
@@ -54,7 +55,7 @@ export function PredictionSummary({
           </Text>
         )}
         <Text variant="bodySmall" tone="secondary">
-          Highest model probability among priced markets for this fixture. Not a guarantee.
+          Highest probability among priced markets for this fixture. Not a guarantee.
         </Text>
         {prediction ? (
           <Text variant="bodySmall" tone="secondary">

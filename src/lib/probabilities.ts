@@ -57,10 +57,11 @@ export function formatModelOdds(probability: number): string {
   return odds.toFixed(2);
 }
 
-export function predictionSummaryCopy(outcome: Outcome, percent: number): string {
-  return `${outcomeLabel(outcome)} · ${percent}% model probability`;
+export function predictionSummaryCopy(outcome: Outcome, percent: number, basis?: string): string {
+  return `${outcomeLabel(outcome)} · ${percent}% ${chanceWord(basis)}`;
 }
 
+import { chanceWord } from '@/src/lib/campaignBuilder';
 import { pickTeamName } from '@/src/lib/teamNames';
 
 export function pickLine(options: {
@@ -69,13 +70,14 @@ export function pickLine(options: {
   awayName: string;
   percent?: number | null;
   finished?: boolean;
+  basis?: string;
 }): string {
-  const { pick, homeName, awayName, percent, finished = false } = options;
+  const { pick, homeName, awayName, percent, finished = false, basis } = options;
   if (!pick || percent == null || !Number.isFinite(percent)) {
     return 'Prediction not available for this match.';
   }
   const outcome = pick === 'draw' ? 'Draw' : `${pick === 'home' ? pickTeamName(homeName) : pickTeamName(awayName)} win`;
-  const line = `${outcome} · ${percent}% model probability`;
+  const line = `${outcome} · ${percent}% ${chanceWord(basis)}`;
   return finished ? `Pre-match: ${line}` : line;
 }
 

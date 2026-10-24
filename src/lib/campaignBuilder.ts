@@ -31,6 +31,13 @@ export function basisLabel(item: BasisItem): { label: string; tone: 'good' | 'wa
   return { label: `${COPY.early}: ${COPY.earlyHint}`, tone: 'warn' };
 }
 
+/** What the percentage is, as a phrase: "72% <chanceWord>". Unknown reads as our model's estimate. */
+export function chanceWord(basis?: string): string {
+  if (basis === 'market') return 'implied by the bookmaker price';
+  if (basis === 'market+model') return 'implied by the bookmaker price, adjusted by our model';
+  return 'model probability';
+}
+
 /** True when the chance comes from the bookmaker price (with or without a model adjustment). */
 export function isBookmakerBacked(item: BasisItem): boolean {
   return item.basis === 'market' || item.basis === 'market+model';

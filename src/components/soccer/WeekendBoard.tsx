@@ -31,7 +31,7 @@ function SlipRow({ leg }: { leg: StakeDoubleLeg }) {
   const pick = leg.selection || parsed.pick;
   const percent =
     leg.modelP != null && Number.isFinite(leg.modelP)
-      ? `${Math.min(99, Math.max(1, Math.round(leg.modelP * 100)))}% model probability`
+      ? `${Math.min(99, Math.max(1, Math.round(leg.modelP * 100)))}% chance`
       : 'Probability unavailable';
   const kickoff = bundle?.match.kickoffUtc ?? leg.kickoffUtc;
   return (
@@ -88,7 +88,7 @@ function SlipList({ slip }: { slip: WeekendSlip }) {
         <SlipRow key={leg.matchId} leg={leg} />
       ))}
       <Text variant="caption" tone="muted">
-        Joint model probability {jointCopy(slip.combinedProbability)} assuming independent matches.
+        Joint chance {jointCopy(slip.combinedProbability)} assuming independent matches.
         {usingDemo ? ' Demo data.' : ''} Not a guarantee.
       </Text>
     </View>

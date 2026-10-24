@@ -2,6 +2,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { Icon } from '@/src/components/ui/Icon';
 import { Text } from '@/src/components/ui/Text';
+import { isBookmakerBacked } from '@/src/lib/campaignBuilder';
 import { color, space } from '@/src/theme/tokens';
 import type { HeadlinePick } from '@/src/types/football';
 
@@ -44,14 +45,14 @@ export function TopRecommendation({ headlinePick, fallbackLabel }: TopRecommenda
       </Text>
       <View style={styles.disclaimer}>
         <Text variant="caption" tone="muted">
-          Model estimates, not guarantees
+          Estimates, not guarantees
         </Text>
         <Icon name="info" color={color.text.muted} size={16} />
       </View>
       <View style={styles.metrics}>
         <View style={styles.metric}>
           <Text variant="caption" tone="muted">
-            Model probability
+            {headlinePick && isBookmakerBacked(headlinePick) ? 'Bookmaker implied' : 'Model probability'}
           </Text>
           <Text variant="h3" tone="accent">
             {percent != null ? `${percent}%` : '—'}

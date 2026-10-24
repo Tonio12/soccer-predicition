@@ -51,7 +51,7 @@ export function MatchOutcomeTable({
         <Text variant="h3">Match outcome</Text>
         <View style={styles.meta}>
           <Text variant="caption" tone="muted">
-            Model estimates{book ? ` · ${book} odds` : ''}
+            Estimates{book ? ` · ${book} odds` : ''}
           </Text>
           <Icon name="info" color={color.text.muted} size={16} />
         </View>
