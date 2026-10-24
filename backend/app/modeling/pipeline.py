@@ -300,6 +300,7 @@ def run_pipeline(
     policy: MarketPolicy,
     source: str,
     artifact_calibration: dict | None = None,
+    market_first: bool = False,
 ):
     """Serve one market in the corrected order. Returns raw, final and stage evidence."""
     lh, la, rho, alpha = model_means(inputs, source)
@@ -344,6 +345,9 @@ def run_pipeline(
     else:
         temperature = policy.temperature if policy.enabled("temperature") else 1.0
         weight = policy.market_weight if policy.enabled("anchor") else 0.0
+    if market_first:
+        # The caller blends with the bookmaker consensus; no temperature or old anchor here.
+        temperature, weight = 1.0, 0.0
     probs = calibrate(probs, implied, temperature, weight)
     layers["calibration"] = {
         "temperature": temperature,

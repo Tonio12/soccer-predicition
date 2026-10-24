@@ -18,7 +18,7 @@ from app.modeling.features import features_as_of
 from app.models import Forecast, Match, ModelArtifact, Prediction
 from app.services.evidence import now_utc, observe_existing_results, utc
 from app.services.market_specs import is_stat_family, parse_market
-from app.services.quotes import latest_batches, market_consensus
+from app.services.quotes import consensus_meta, latest_batches, market_consensus
 
 _REFRESH_SECONDS = 20 * 60
 _last_refresh = 0.0
@@ -200,6 +200,27 @@ def calibrated_probabilities(raw, market, calibration, anchor=0.0):
     return {k: v / total for k, v in values.items()}
 
 
+def blend_with_market(model, consensus, model_weight):
+    """(1 - w) x consensus + w x model, w clamped to [0, blend_max_model_weight].
+
+    Without a usable consensus (missing, or other outcomes than the model's) the model
+    probabilities are returned unchanged.
+    """
+    if not consensus or set(consensus) != set(model):
+        return dict(model)
+    from app.modeling.layer_backtest import _mix
+
+    weight = min(max(model_weight, 0.0), settings.blend_max_model_weight)
+    return _mix(consensus, model, weight)
+
+
+def forecast_basis(consensus, model, model_weight):
+    """What the served probability is made of: market, market+model or model_only."""
+    if not consensus or set(consensus) != set(model):
+        return "model_only"
+    return "market+model" if model_weight > 0 else "market"
+
+
 def _served_artifact(db, match, family, at, demo, market):
     """A promoted artifact entitled to this market, or None.
 
@@ -262,6 +283,12 @@ def make_forecast(db, match, market, at, batches=None):
     source = "artifact" if artifact else "baseline"
     batches = batches if batches is not None else latest_batches(db, match.id, at)
     implied = market_consensus(batches, market)
+    market_first = bool(
+        settings.market_first_enabled
+        and not demo
+        and implied
+        and set(implied) == set(spec.outcomes)
+    )
     calibration = (
         artifact.parameters.get("calibrations", {}).get(market) if artifact else None
     )
@@ -304,7 +331,11 @@ def make_forecast(db, match, market, at, batches=None):
             raw = market_probabilities(
                 distribution(artifact.parameters, features), market
             )
-            probabilities = calibrated_probabilities(raw, implied, calibration)
+            probabilities = (
+                dict(raw)
+                if market_first
+                else calibrated_probabilities(raw, implied, calibration)
+            )
             stages = {"layers": {"order": ["calibration"]}}
         else:
             # An artifact serves its own validated pipeline: no layer it was not
@@ -316,14 +347,30 @@ def make_forecast(db, match, market, at, batches=None):
                 MarketPolicy() if artifact else policy,
                 source,
                 calibration,
+                market_first=market_first,
             )
             lh, la = stages["expected_home"], stages["expected_away"]
     except (ValueError, OverflowError):
         return None
     layers = stages["layers"]
+    model_weight = policy.model_weight if (market_first and source == "baseline") else 0.0
+    if market_first:
+        model_probabilities = probabilities
+        probabilities = blend_with_market(model_probabilities, implied, model_weight)
+        basis = forecast_basis(implied, model_probabilities, model_weight)
+        layers["calibration"] = {
+            "temperature": 1.0,
+            "market_weight": round(1 - min(model_weight, settings.blend_max_model_weight), 4),
+            "last": True,
+        }
+    else:
+        basis = "model_only"
     # Validated only when the served probability is the validated artifact's own
     # pipeline: no unvalidated layer is stacked on top of it.
     validated = bool(artifact and market in artifact.metrics.get("validated_markets", []))
+    if settings.market_first_enabled:
+        # A bookmaker-based probability is not a tested model; only a gated blend is.
+        validated = basis == "market+model"
     # Screens only withhold selections; they never move a probability. They read the
     # same evidence whether or not the matching probability layer is enabled.
     screen = _screen_evidence(inputs, market, family, lh, la, db, match, at, demo)
@@ -401,10 +448,13 @@ def make_forecast(db, match, market, at, batches=None):
             else "baseline",
             "uncertainty_method": "held_out_bin_wilson_or_policy_buffer",
             "distribution": artifact.parameters["kind"] if artifact else "baseline_poisson",
+            "basis": basis,
+            "model_weight": model_weight,
             "market_anchor": {
                 "weight": layers.get("calibration", {}).get("market_weight", 0.0),
                 "fitted": bool(layers.get("calibration", {}).get("market_weight")),
                 "consensus": implied,
+                **consensus_meta(batches, market),
             },
             "layers": layers,
             "head_to_head": h2h_evidence,
