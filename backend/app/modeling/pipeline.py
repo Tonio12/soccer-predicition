@@ -82,6 +82,7 @@ class MarketPolicy:
     layers: dict = field(default_factory=dict)
     temperature: float = 1.0
     market_weight: float = 0.0
+    model_weight: float = 0.0
     validated: bool = False
     lower_bins: dict = field(default_factory=dict)
 
@@ -119,11 +120,13 @@ def market_policy(market: str, config: dict | None = None) -> MarketPolicy:
     family = family_of(market)
     raw = ((config.get("families") or {}).get(family) or {}).get("raw", "baseline")
     calibration = entry.get("calibration") or {}
+    blend = entry.get("blend") or {}
     return MarketPolicy(
         raw=raw,
         layers=entry.get("layers") or {},
         temperature=float(calibration.get("temperature", 1.0)),
         market_weight=float(calibration.get("market_weight", 0.0)),
+        model_weight=float(blend.get("model_weight", 0.0)) if blend.get("enabled") else 0.0,
         validated=bool(entry.get("validated")),
         lower_bins=entry.get("lower_bins") or {},
     )

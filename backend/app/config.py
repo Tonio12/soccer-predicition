@@ -139,6 +139,10 @@ class Settings(BaseSettings):
     market_anchor_weight: float = 0.25
     # How the bookmaker margin is removed: "proportional" or "shin". Chosen from the backtest.
     devig_method: str = "proportional"
+    # Largest share of the headline probability our model may take from the market price.
+    blend_max_model_weight: float = 0.35
+    # Serve the bookmaker consensus as the headline probability (see MODEL_REWORK.md, round 5).
+    market_first_enabled: bool = False
     # Gated stage configuration written by `cli layer-backtest`. Empty uses the
     # committed app/modeling/layer_config.json; a missing file turns every layer off.
     layer_config_path: str = ""

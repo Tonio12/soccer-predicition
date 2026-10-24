@@ -606,6 +606,83 @@ def _choose(records, keys):
     return scored[0][1] if scored and math.isfinite(scored[0][0]) else None
 
 
+def _mix(market, model, model_weight):
+    """The served blend: (1 - w) x market + w x model, renormalised."""
+    mixed = {
+        k: (1 - model_weight) * market[k] + model_weight * model[k] for k in market
+    }
+    total = sum(mixed.values())
+    return {k: v / total for k, v in mixed.items()}
+
+
+def fit_model_weight(records, market, max_weight, min_n):
+    """Model share of the headline probability, gated against the pure market price.
+
+    Records carry `block` ("anchor_fit" or "report"), `actual`, `date`, `model` and
+    `implied` (consensus, or None when the fixture had no price). The weight is chosen on
+    the fit block and served only if the paired day-block interval on the report block
+    (blend minus market) lies wholly below zero with at least `min_n` fixtures.
+    """
+    out = {
+        "enabled": False,
+        "model_weight": 0.0,
+        "fit_n": 0,
+        "report_n": 0,
+        "loss_market": None,
+        "loss_blend": None,
+        "interval": None,
+        "reason": None,
+        "market": market,
+    }
+    priced = [
+        r for r in records if r.get("implied") and set(r["implied"]) == set(r["model"])
+    ]
+    fit_rows = [r for r in priced if r["block"] == "anchor_fit"]
+    report_rows = [r for r in priced if r["block"] == "report"]
+    out["fit_n"], out["report_n"] = len(fit_rows), len(report_rows)
+    if len(fit_rows) < 30:
+        out["reason"] = f"{len(fit_rows)} priced fit fixtures; need 30"
+        return out
+    grid = [round(float(w), 2) for w in np.arange(0.0, max_weight + 1e-9, 0.05)]
+
+    def loss(rows, w):
+        return float(
+            np.mean([_loss(_mix(r["implied"], r["model"], w), r["actual"]) for r in rows])
+        )
+
+    best = grid[0]
+    best_loss = loss(fit_rows, best)
+    for w in grid[1:]:
+        candidate = loss(fit_rows, w)
+        if candidate < best_loss:
+            best, best_loss = w, candidate
+    if best == 0.0:
+        out["reason"] = "the pure market price fits best"
+        return out
+    if len(report_rows) < min_n:
+        out["reason"] = f"{len(report_rows)} priced report fixtures; need {min_n}"
+        return out
+    paired = [
+        {
+            "date": r["date"],
+            "actual": r["actual"],
+            "p": _mix(r["implied"], r["model"], best),
+            "market": r["implied"],
+        }
+        for r in report_rows
+    ]
+    interval = paired_loss_interval(paired, benchmark="market")
+    out["loss_market"] = loss(report_rows, 0.0)
+    out["loss_blend"] = loss(report_rows, best)
+    out["interval"] = interval
+    if interval and interval[1] < 0:
+        out["enabled"] = True
+        out["model_weight"] = best
+    else:
+        out["reason"] = "the blend did not clearly beat the market price on the report block"
+    return out
+
+
 def fit_policies(items, markets, bounds, anchor_fit, log=print):
     """Choose the raw model and each layer per market, in serving order."""
     family = items[0]["inputs"].family if items else None
@@ -788,46 +865,26 @@ def fit_policies(items, markets, bounds, anchor_fit, log=print):
                 r[name] = calibrate(r["current"], None, float(t), 0.0)
         decision["layers"]["temperature"] = _decide(records, keys, "temperature")
         temperature = decision["layers"]["temperature"].get("temperature", 1.0) if decision["layers"]["temperature"]["enabled"] else 1.0
-        anchor_keys = []
-        for w in (0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8):
-            name = f"anchor@{w}"
-            anchor_keys.append(name)
-            for r in records:
-                implied = r["item"]["implied"].get(market)
-                r[name] = calibrate(r["pre_calibration"], implied, temperature, w) if implied else None
-        fit_rows = [r for r in records if r["block"] == "anchor_fit" and r["anchor@0.0"]]
+        blend_records = [
+            {
+                "block": r["block"],
+                "actual": r["actual"],
+                "date": r["date"],
+                "model": r["pre_calibration"],
+                "implied": r["item"]["implied"].get(market),
+            }
+            for r in records
+        ]
         log(f"  {market}: layers fitted")
-        if len(fit_rows) >= 30:
-            best = min(anchor_keys, key=lambda k: _mean_loss(fit_rows, k))
-            weight = float(best.split("@")[1])
-            check = [r for r in records if r["block"] == "report" and r["anchor@0.0"]]
-            verdict = (
-                gate(check, best, "anchor@0.0", settings.min_validation_matches)
-                if weight > 0
-                else {"passed": False, "n": len(check)}
-            )
-            decision["layers"]["anchor"] = {
-                "enabled": bool(verdict["passed"]),
-                "market_weight": weight,
-                "fit_n": len(fit_rows),
-                "gate": verdict,
-                "gate_block": "priced second half (also part of the report block)",
-            }
-            if verdict["passed"]:
-                for r in records:
-                    if r[best]:
-                        r["current"] = r[best]
-        else:
-            decision["layers"]["anchor"] = {
-                "enabled": False,
-                "reason": f"{len(fit_rows)} priced fit fixtures; need 30",
-            }
-        decision["calibration"] = {
-            "temperature": temperature,
-            "market_weight": decision["layers"]["anchor"].get("market_weight", 0.0)
-            if decision["layers"]["anchor"]["enabled"]
-            else 0.0,
-        }
+        decision["blend"] = fit_model_weight(
+            blend_records,
+            market,
+            settings.blend_max_model_weight,
+            settings.min_validation_matches,
+        )
+        # The guessed market anchor is replaced by the fitted, gated blend.
+        decision["layers"]["anchor"] = {"enabled": False, "reason": "replaced by blend"}
+        decision["calibration"] = {"temperature": temperature, "market_weight": 0.0}
         decisions["markets"][market] = decision
         for r in records:
             r.pop("item", None)
@@ -875,6 +932,9 @@ def policy_from_decision(decision, family_entry):
         layers=layers,
         temperature=calibration["temperature"],
         market_weight=calibration["market_weight"],
+        model_weight=float(decision["blend"]["model_weight"])
+        if (decision.get("blend") or {}).get("enabled")
+        else 0.0,
         validated=decision["validated"],
     )
 
