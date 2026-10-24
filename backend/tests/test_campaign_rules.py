@@ -215,3 +215,21 @@ def test_market_basis_skips_the_value_rule_but_model_only_keeps_it(db):
     model_only = _unvalidated(db, match)
     model_only.lower = {"home": 0.60, "draw": 0.07, "away": 0.03}
     assert screen_selection(match, model_only, "home", quote, batches, require_value=True) == "insufficient_value"
+
+
+def test_withhold_screens_still_apply_to_bookmaker_based_picks(db, monkeypatch):
+    match = fixture(db, "mk-w")
+    batches = prices(db, match)
+    quote = batches[("Bet365", "1x2")]["home"]
+    market = _market_forecast(db, match, 0.72)
+    assert screen_selection(match, market, "home", quote, batches) is None
+    for module, name, reason in (
+        ("app.services.selection_preference", "selection_withhold_reason", "btts_no_difficult"),
+        ("app.services.count_mismatch", "mismatch_under_reason", "mismatch_under"),
+        ("app.services.goals_ou_form", "goals_over_reason", "tight_over"),
+    ):
+        monkeypatch.setattr(f"{module}.{name}", lambda *args, _r=reason: _r)
+        assert screen_selection(match, market, "home", quote, batches) == reason
+        monkeypatch.undo()
+    market.evidence = dict(market.evidence, h2h_conflict_selection="home")
+    assert screen_selection(match, market, "home", quote, batches) == "h2h_conflict"

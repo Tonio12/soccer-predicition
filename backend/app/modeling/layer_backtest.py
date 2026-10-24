@@ -1160,6 +1160,7 @@ def run(db, families=("goals", "corners", "shots"), before_only=False, log=print
                 "validated": decision["validated"],
                 "layers": policy.layers,
                 "calibration": decision["calibration"],
+                "blend": decision["blend"],
                 "lower_bins": lower_bins(report),
                 "gates": {
                     "raw": decision["raw_gate"],

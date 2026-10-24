@@ -111,7 +111,7 @@ class CachedClient:
                 return httpx.Response(
                     entry.status, json=entry.body, request=httpx.Request("GET", str(url))
                 )
-            if not provider_budget.is_essential(_path(url)) and not provider_budget.background_allowed():
+            if not provider_budget.is_essential(_path(url), params) and not provider_budget.background_allowed():
                 # Odds come first: the day's remaining requests are reserved for them.
                 return httpx.Response(
                     429,
@@ -135,7 +135,7 @@ class CachedClient:
                     body = response.json()
                 except ValueError:
                     body = None
-            if code == 200 and provider_budget.quota_error(body):
+            if code == 200 and provider_budget.day_limit_reached(body):
                 provider_budget.mark_day_spent()
             if code == 200 and body is not None and not _is_provider_error(body):
                 ttl = ttl_for(url, params, body, at)

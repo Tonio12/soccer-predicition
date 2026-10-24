@@ -123,3 +123,42 @@ def test_a_daily_limit_hidden_in_a_200_marks_the_day_spent(db):
         c.get("/odds", params={"fixture": 1})
     assert pb._quota.remaining_day == 0
     assert pb.background_allowed() is False
+
+
+MINUTE_ERROR = {
+    "errors": {"rateLimit": "Too many requests. Your rate limit is 10 requests per minute."},
+    "response": [],
+}
+DAY_ERROR = {"errors": {"requests": "You have reached the request limit for the day"}, "response": []}
+
+
+def test_only_the_daily_error_means_the_day_is_spent():
+    assert pb.day_limit_reached(DAY_ERROR) is True
+    assert pb.day_limit_reached(MINUTE_ERROR) is False
+    assert pb.quota_error(MINUTE_ERROR) is True
+
+
+def test_a_per_minute_error_in_a_200_is_a_burst_not_a_spent_day(db):
+    c, _ = _client(db, body=MINUTE_ERROR)
+    with c:
+        c.get("/odds", params={"fixture": 1})
+    assert pb._quota.remaining_day != 0
+    assert pb.background_allowed() is True
+    assert pb.backoff_seconds() == pytest.approx(65)
+
+
+def test_team_history_sweeps_are_background_but_fixture_lists_stay_essential():
+    assert pb.is_essential("/fixtures", {"date": "2026-10-24"})
+    assert pb.is_essential("/fixtures", {"ids": "1-2"})
+    assert pb.is_essential("/fixtures")
+    assert not pb.is_essential("/fixtures", {"team": 33, "last": 23})
+
+
+def test_team_history_yields_to_odds_when_the_quota_is_reserved(db):
+    pb.observe(FREE)
+    c, calls = _client(db)
+    with c:
+        refused = c.get("/fixtures", params={"team": 33, "last": 23})
+        listing = c.get("/fixtures", params={"date": "2026-10-24"})
+    assert refused.status_code == 429 and listing.status_code == 200
+    assert calls == ["/fixtures"]

@@ -183,3 +183,21 @@ def test_cycle_paces_calls_to_the_per_minute_limit(db, provider, quota, monkeypa
     orf.run_cycle(db)
     assert provider["calls"] == 2
     assert len(slept) == 1 and 6 < slept[0] <= 6.9  # one gap between the two calls
+
+
+def test_a_per_minute_error_in_a_200_backs_off_a_minute_not_a_day(db, provider, quota, monkeypatch):
+    fixture(db, "a", offset=2)
+    db.commit()
+    body = {"errors": {"rateLimit": "Too many requests. Your rate limit is 10 requests per minute."}, "response": []}
+    monkeypatch.setattr(
+        orf, "_client",
+        lambda d: cached_client(
+            d, base_url="https://v3.example",
+            transport=httpx.MockTransport(lambda r: httpx.Response(200, json=body)),
+        ),
+    )
+    backoffs = []
+    monkeypatch.setattr(orf, "_mark_rate_limited", backoffs.append)
+    run = orf.run_cycle(db)
+    assert run.stopped == "rate_limited"
+    assert backoffs == [pytest.approx(65)]

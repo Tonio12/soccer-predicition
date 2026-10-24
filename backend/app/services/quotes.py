@@ -213,9 +213,9 @@ def screen_selection(
     ]
     if len(peers) >= 2 and max(peers) - min(peers) > 0.12:
         return "book_disagreement"
-    if market_based:
-        return None
-    if require_value and lower * quote.odds - 1 < settings.selection_min_ev:
+    # The value rule cannot pass for a bookmaker-based pick (price x margin-free
+    # probability is about 1 minus the margin); the withhold screens still apply.
+    if require_value and not market_based and lower * quote.odds - 1 < settings.selection_min_ev:
         return "insufficient_value"
     if forecast.evidence.get("h2h_conflict_selection") == selection:
         return "h2h_conflict"

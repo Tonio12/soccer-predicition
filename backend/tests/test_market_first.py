@@ -140,3 +140,11 @@ def test_shipped_defaults_are_market_first_with_the_backtested_devig():
     assert defaults.market_first_enabled is True
     assert defaults.devig_method == "shin"
     assert defaults.blend_max_model_weight == pytest.approx(0.35)
+
+
+def test_artifact_validation_survives_when_market_first_did_not_engage():
+    from app.services.poisson import served_validated
+
+    assert served_validated(True, market_first=False, basis="model_only") is True
+    assert served_validated(True, market_first=True, basis="market") is False
+    assert served_validated(False, market_first=True, basis="market+model") is True

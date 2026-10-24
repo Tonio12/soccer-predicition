@@ -214,6 +214,15 @@ def blend_with_market(model, consensus, model_weight):
     return _mix(consensus, model, weight)
 
 
+def served_validated(artifact_validated, market_first, basis):
+    """A bookmaker-based probability is not a tested model; only a gated blend is.
+
+    When market-first did not engage (no usable price, demo, corners and shots) the
+    artifact's own validation stands.
+    """
+    return basis == "market+model" if market_first else artifact_validated
+
+
 def forecast_basis(consensus, model, model_weight):
     """What the served probability is made of: market, market+model or model_only."""
     if not consensus or set(consensus) != set(model):
@@ -369,9 +378,7 @@ def make_forecast(db, match, market, at, batches=None):
     # Validated only when the served probability is the validated artifact's own
     # pipeline: no unvalidated layer is stacked on top of it.
     validated = bool(artifact and market in artifact.metrics.get("validated_markets", []))
-    if settings.market_first_enabled:
-        # A bookmaker-based probability is not a tested model; only a gated blend is.
-        validated = basis == "market+model"
+    validated = served_validated(validated, market_first, basis)
     # Screens only withhold selections; they never move a probability. They read the
     # same evidence whether or not the matching probability layer is enabled.
     screen = _screen_evidence(inputs, market, family, lh, la, db, match, at, demo)

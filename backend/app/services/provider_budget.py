@@ -70,8 +70,12 @@ def mark_day_spent() -> None:
     _quota.seen_on = _today()
 
 
-def is_essential(path: str) -> bool:
-    return path.rstrip("/") in ESSENTIAL_PATHS
+def is_essential(path: str, params: dict | None = None) -> bool:
+    """Fixture lists, results and prices are essential; per-team history sweeps are not."""
+    path = path.rstrip("/")
+    if path == "/fixtures" and "team" in (params or {}):
+        return False
+    return path in ESSENTIAL_PATHS
 
 
 def background_allowed(now: datetime | None = None) -> bool:
@@ -96,12 +100,21 @@ def day_spent(minimum: int = 1) -> bool:
 
 
 def quota_error(body) -> bool:
-    """The provider reports an exhausted quota inside a 200 response."""
+    """The provider reports an exhausted quota (daily or per-minute) inside a 200 response."""
     errors = body.get("errors") if isinstance(body, dict) else None
     if not errors:
         return False
     text = str(errors).lower()
     return "request limit" in text or "too many" in text or "rate limit" in text
+
+
+def day_limit_reached(body) -> bool:
+    """Only the daily error spends the day; a per-minute one is a burst to wait out."""
+    errors = body.get("errors") if isinstance(body, dict) else None
+    if not errors:
+        return False
+    text = str(errors).lower()
+    return "for the day" in text or "per day" in text or "daily" in text
 
 
 def backoff_seconds(now: datetime | None = None) -> float:

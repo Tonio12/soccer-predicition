@@ -104,6 +104,11 @@ def test_full_run_writes_gated_config(db, monkeypatch, tmp_path):
     assert entry["raw"] in ("fitted", "baseline")
     # Without priced fixtures the market weight cannot be fitted, so it stays off.
     assert entry["layers"]["anchor"]["enabled"] is False
+    # The fitted blend weight must reach the served policy, not only the report.
+    assert entry["blend"]["enabled"] is False
+    from app.modeling.pipeline import market_policy
+
+    assert market_policy("1x2", config).model_weight == 0.0
     for name, layer in entry["layers"].items():
         gate = entry["gates"].get(name)
         if layer.get("enabled"):
@@ -141,3 +146,14 @@ def test_bookmaker_comparison_skips_unpriced_fixtures():
     for r in records[:10]:
         r["implied"] = None
     assert lb.bookmaker_comparison(records, {}, model_weight=0.0)["n"] == 30
+
+
+def test_policy_from_decision_carries_an_enabled_blend_weight():
+    decision = {
+        "layers": {}, "calibration": {"temperature": 1.0, "market_weight": 0.0},
+        "raw": "baseline", "validated": False,
+        "blend": {"enabled": True, "model_weight": 0.2},
+    }
+    assert lb.policy_from_decision(decision, {}).model_weight == pytest.approx(0.2)
+    decision["blend"]["enabled"] = False
+    assert lb.policy_from_decision(decision, {}).model_weight == 0.0
