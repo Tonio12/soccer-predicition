@@ -137,6 +137,8 @@ class Settings(BaseSettings):
     # Pull model probabilities toward a fresh no-vig consensus. Not yet fitted from
     # stored prices; see docs/model-gaps.md before changing.
     market_anchor_weight: float = 0.25
+    # How the bookmaker margin is removed: "proportional" or "shin". Chosen from the backtest.
+    devig_method: str = "proportional"
     # Gated stage configuration written by `cli layer-backtest`. Empty uses the
     # committed app/modeling/layer_config.json; a missing file turns every layer off.
     layer_config_path: str = ""

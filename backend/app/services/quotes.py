@@ -92,9 +92,58 @@ def latest_batches(db, match_id, as_of=None, max_age_minutes=None, by_capture=Fa
     return valid
 
 
+def _shin(raw):
+    """Shin (1993) probabilities from booked probabilities `raw` (sum above 1)."""
+    total = sum(raw.values())
+    if total <= 1:
+        return {k: v / total for k, v in raw.items()}
+
+    def shares(z):
+        return {
+            k: (math.sqrt(z * z + 4 * (1 - z) * v * v / total) - z) / (2 * (1 - z))
+            for k, v in raw.items()
+        }
+
+    low, high = 0.0, 0.4
+    for _ in range(80):
+        mid = (low + high) / 2
+        if sum(shares(mid).values()) > 1:
+            low = mid
+        else:
+            high = mid
+    result = shares((low + high) / 2)
+    norm = sum(result.values())
+    return {k: v / norm for k, v in result.items()}
+
+
+def devig(quotes, method=None):
+    """Margin-free probabilities. Shin applies to three-way markets; two-way use proportional."""
+    method = method or settings.devig_method
+    if method not in ("proportional", "shin"):
+        raise ValueError(f"Unknown de-vig method: {method}")
+    raw = {selection: 1 / q.odds for selection, q in quotes.items()}
+    if method == "shin" and len(raw) == 3:
+        return _shin(raw)
+    total = sum(raw.values())
+    return {selection: value / total for selection, value in raw.items()}
+
+
 def no_vig(quotes):
-    total = sum(1 / q.odds for q in quotes.values())
-    return {selection: (1 / q.odds) / total for selection, q in quotes.items()}
+    return devig(quotes)
+
+
+def consensus_meta(batches, market):
+    """How many books price this market and how far apart they are."""
+    probabilities = [
+        no_vig(quotes) for (_, name), quotes in batches.items() if name == market
+    ]
+    if not probabilities:
+        return {"books": 0, "spread": 0.0}
+    spread = max(
+        max(p[key] for p in probabilities) - min(p[key] for p in probabilities)
+        for key in probabilities[0]
+    )
+    return {"books": len(probabilities), "spread": float(spread)}
 
 
 def market_consensus(batches, market):
