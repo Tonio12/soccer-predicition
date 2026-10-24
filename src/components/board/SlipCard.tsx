@@ -6,7 +6,7 @@ import { GlassCard } from '@/src/components/glass/GlassCard';
 import { StatusChip } from '@/src/components/glass/StatusChip';
 import { Button } from '@/src/components/ui/Button';
 import { Text } from '@/src/components/ui/Text';
-import { COPY } from '@/src/lib/campaignBuilder';
+import { basisLabel, COPY } from '@/src/lib/campaignBuilder';
 import { color, fontFamily, space } from '@/src/theme/tokens';
 
 /** A ready-made slip: closest achievable combination to a target, every leg visible. */
@@ -42,7 +42,7 @@ export function SlipCard({ slip }: { slip: BoardSlip }) {
           </Text>
           <View style={styles.legRow}>
             <Text variant="caption" tone="secondary" style={styles.flex} numberOfLines={1}>
-              {leg.pick} · {leg.tested ? COPY.tested : COPY.early}
+              {leg.pick} · {basisLabel({ basis: leg.basis, validated: leg.tested }).label}
             </Text>
             <Text variant="label" tone="accent">
               {leg.odds.toFixed(2)}

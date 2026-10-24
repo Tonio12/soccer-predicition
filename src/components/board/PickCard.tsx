@@ -6,19 +6,20 @@ import type { BoardPick } from '@/src/api/client';
 import { GlassCard } from '@/src/components/glass/GlassCard';
 import { StatusChip } from '@/src/components/glass/StatusChip';
 import { Text } from '@/src/components/ui/Text';
-import { COPY } from '@/src/lib/campaignBuilder';
+import { basisLabel, COPY } from '@/src/lib/campaignBuilder';
 import { formatTime } from '@/src/lib/datetime';
 import { color, fontFamily, space } from '@/src/theme/tokens';
 
 type PickCardProps = { pick: BoardPick; timeZone: string; rank?: number };
 
 /** Chips say what the number is: how well tested the market is, and whether the price is fair. */
-export function PickChips({ pick }: { pick: Pick<BoardPick, 'tested' | 'good_value' | 'enough_data' | 'family'> }) {
+export function PickChips({ pick }: { pick: Pick<BoardPick, 'tested' | 'basis' | 'good_value' | 'enough_data' | 'family'> }) {
+  const basis = basisLabel({ basis: pick.basis, validated: pick.tested });
   return (
     <View style={styles.chips}>
       <StatusChip
-        label={pick.tested ? COPY.tested : COPY.early}
-        tone={pick.tested ? 'good' : 'warn'}
+        label={basis.label}
+        tone={basis.tone}
       />
       <StatusChip
         label={pick.good_value ? COPY.valuePasses : COPY.valueFails}
@@ -35,7 +36,7 @@ function PickCardView({ pick, timeZone, rank }: PickCardProps) {
     <GlassCard padded={false} style={styles.card}>
       <Pressable
         accessibilityRole="link"
-        accessibilityLabel={`${pick.label}. ${pick.pick}, odds ${pick.odds.toFixed(2)}, model chance ${Math.round(pick.probability * 100)} percent. ${pick.tested ? COPY.tested : COPY.early}`}
+        accessibilityLabel={`${pick.label}. ${pick.pick}, odds ${pick.odds.toFixed(2)}, chance ${Math.round(pick.probability * 100)} percent. ${basisLabel({ basis: pick.basis, validated: pick.tested }).label}`}
         onPress={() => router.push(`/match/${pick.match_id}`)}
         style={styles.body}>
         <View style={styles.head}>

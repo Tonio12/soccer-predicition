@@ -89,6 +89,11 @@ class Candidate:
         return data
 
 
+def has_early_estimates(legs) -> bool:
+    """Bookmaker-based legs are not early estimates of our model; model-only untested ones are."""
+    return any(not c.tested and c.basis == "model_only" for c in legs)
+
+
 def _family(market: str) -> str:
     return SlipPick(None, market, "", "", 0.0, 0.0).family  # type: ignore[arg-type]
 
@@ -354,7 +359,7 @@ def slip_public(slip: Slip, target: float) -> dict:
         "book": slip.book,
         "onTarget": abs(math.log(slip.product / target)) <= TOLERANCE,
         "offTargetPercent": round(gap * 100, 1),
-        "includesEarlyEstimates": any(not c.tested for c in slip.legs),
+        "includesEarlyEstimates": has_early_estimates(slip.legs),
         "legs": [c.public() for c in slip.legs],
     }
 

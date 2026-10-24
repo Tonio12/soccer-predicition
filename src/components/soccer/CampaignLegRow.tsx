@@ -29,7 +29,7 @@ export function CampaignLegRow({ leg, book }: CampaignLegRowProps) {
   return (
     <Pressable
       accessibilityRole="link"
-      accessibilityLabel={`${home} vs ${away}. ${pick} · ${leg.fairOdds.toFixed(2)}. ${probability != null ? `${probability}% model probability` : 'Model probability unavailable'}`}
+      accessibilityLabel={`${home} vs ${away}. ${pick} · ${leg.fairOdds.toFixed(2)}. ${probability != null ? `${probability}% chance` : 'Chance unavailable'}`}
       onPress={() => router.push(`/match/${leg.matchId}`)}
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
         <View style={styles.crests}>
@@ -45,7 +45,7 @@ export function CampaignLegRow({ leg, book }: CampaignLegRowProps) {
           </Text>
           <Text variant="caption" tone="secondary">
             {book ?? 'Bookmaker unavailable'}
-            {probability != null ? ` · ${probability}% model probability` : ' · Model probability unavailable'}
+            {probability != null ? ` · ${probability}% chance` : ' · Chance unavailable'}
           </Text>
         </View>
         <View style={styles.meta}>

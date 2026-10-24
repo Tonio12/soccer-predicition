@@ -25,6 +25,7 @@ import {
   QUICK_TARGETS,
   startBlockReason,
   type MarketFamily,
+  basisLabel,
 } from '@/src/lib/campaignBuilder';
 import { formatTime } from '@/src/lib/datetime';
 import { useCatalog } from '@/src/store/catalog';
@@ -455,7 +456,7 @@ function PreviewPanel({
               />
               {shown.closest.legs.map((leg) => (
                 <Text key={`${leg.matchId}-${leg.market}-${leg.selection}`} variant="bodySmall" numberOfLines={2}>
-                  {leg.label} · {leg.odds.toFixed(2)} · {leg.validated ? COPY.tested : COPY.early}
+                  {leg.label} · {leg.odds.toFixed(2)} · {basisLabel(leg).label}
                 </Text>
               ))}
               <Text variant="caption" tone="muted">
@@ -488,12 +489,12 @@ function PreviewPanel({
                     {leg.label}
                   </Text>
                   <Text variant="caption" tone="secondary">
-                    {leg.book} {leg.odds.toFixed(2)} · model {Math.round(leg.probability * 100)}%
+                    {leg.book} {leg.odds.toFixed(2)} · chance {Math.round(leg.probability * 100)}%
                   </Text>
                   <View style={styles.chips}>
                     <StatusChip
-                      label={leg.validated ? COPY.tested : `${COPY.early}: ${COPY.earlyHint}`}
-                      tone={leg.validated ? 'good' : 'warn'}
+                      label={basisLabel(leg).label}
+                      tone={basisLabel(leg).tone}
                     />
                     <StatusChip
                       label={leg.valuePasses ? COPY.valuePasses : COPY.valueFails}

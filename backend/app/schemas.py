@@ -52,6 +52,7 @@ class PredictionOut(BaseModel):
     marketProbabilities: dict[str, float] | None = None
     dataCutoff: str | None = None
     validated: bool = False
+    basis: str = "model_only"
     matchId: str
     probabilities: Probabilities
     predictedOutcome: str
@@ -94,6 +95,7 @@ class CandidateOut(BaseModel):
     reason: str | None = None
     isProMarket: bool = False
     validated: bool = False
+    basis: str = "model_only"
 
 
 class HeadlinePickOut(BaseModel):
@@ -106,6 +108,7 @@ class HeadlinePickOut(BaseModel):
     book: str | None = None
     isProMarket: bool = False
     validated: bool = False
+    basis: str = "model_only"
 
 
 class FormItemOut(BaseModel):
@@ -267,6 +270,7 @@ class MatchBundleOut(BaseModel):
 
 class CampaignLegOut(BaseModel):
     validated: bool = False
+    basis: str = "model_only"
     selection: str | None = None
     book: str | None = None
     forecastId: int | None = None

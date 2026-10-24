@@ -8,11 +8,12 @@ import { FilterChip } from '@/src/components/ui/FilterChip';
 import { Screen } from '@/src/components/ui/Screen';
 import { Text } from '@/src/components/ui/Text';
 import { useBoard } from '@/src/hooks/useBoard';
+import { isBookmakerBacked } from '@/src/lib/campaignBuilder';
 import { formatAgo } from '@/src/lib/catalogStore';
 import { useSettings } from '@/src/store/settings';
 import { editorial, space } from '@/src/theme/tokens';
 
-type Filter = 'all' | 'tested' | 'value';
+type Filter = 'all' | 'backed' | 'value';
 
 /** Ranked best pick for every priced match in the next day and a half. Nothing to set first. */
 export function BestPicksScreen({ onAll }: { onAll: () => void }) {
@@ -21,8 +22,8 @@ export function BestPicksScreen({ onAll }: { onAll: () => void }) {
   const [filter, setFilter] = useState<Filter>('all');
   const picks = useMemo(() => {
     const all = board?.picks ?? [];
-    return filter === 'tested'
-      ? all.filter((pick) => pick.tested)
+    return filter === 'backed'
+      ? all.filter((pick) => isBookmakerBacked(pick))
       : filter === 'value'
         ? all.filter((pick) => pick.good_value)
         : all;
@@ -38,7 +39,7 @@ export function BestPicksScreen({ onAll }: { onAll: () => void }) {
       <View style={styles.stack}>
         <View style={styles.chips}>
           <FilterChip label="All" selected={filter === 'all'} onPress={() => setFilter('all')} />
-          <FilterChip label="Tested on past results" selected={filter === 'tested'} onPress={() => setFilter('tested')} />
+          <FilterChip label="Bookmaker backed" selected={filter === 'backed'} onPress={() => setFilter('backed')} />
           <FilterChip label="Good value" selected={filter === 'value'} onPress={() => setFilter('value')} />
         </View>
         {board ? (
@@ -62,8 +63,8 @@ export function BestPicksScreen({ onAll }: { onAll: () => void }) {
             <Text tone="secondary">
               {filter === 'all'
                 ? 'No match has a usable price yet. Prices are read automatically for matches kicking off in the next 72 hours.'
-                : filter === 'tested'
-                  ? 'None of today’s picks come from a market that has been tested on past results yet. Show all picks to see the early estimates, which are labelled.'
+                : filter === 'backed'
+                  ? 'None of today’s picks are backed by a bookmaker price yet. Show all picks to see the early estimates, which are labelled.'
                   : 'No pick clears the value check at its price. Show all picks to see the rest.'}
             </Text>
             {filter !== 'all' ? (

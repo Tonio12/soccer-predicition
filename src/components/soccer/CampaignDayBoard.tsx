@@ -7,6 +7,7 @@ import { SportyBetCode } from '@/src/components/soccer/SportyBetCode';
 import { Icon } from '@/src/components/ui/Icon';
 import { Landing } from '@/src/components/ui/SpringMark';
 import { Text } from '@/src/components/ui/Text';
+import { isBookmakerBacked } from '@/src/lib/campaignBuilder';
 import {
   campaignDayAt,
   campaignDays,
@@ -251,10 +252,10 @@ function DayBlock({
         <Text variant="bodySmall" tone="secondary">
           {day?.status === 'skipped'
             ? 'No qualifying combination that day.'
-            : `No combination reaches your ${target.toFixed(2)} target yet. Each pick needs at least a 70% model-estimated chance and bookmaker odds, using different matches.`}
+            : `No combination reaches your ${target.toFixed(2)} target yet. Each pick needs at least a 70% estimated chance and bookmaker odds, using different matches.`}
         </Text>
       )}
-      {day?.legs.some((leg) => leg.validated === false) ? (
+      {day?.legs.some((leg) => leg.validated === false && !isBookmakerBacked(leg)) ? (
         <Text variant="bodySmall" tone="secondary">
           Includes early estimates: not enough past results to trust them yet.
         </Text>

@@ -16,6 +16,26 @@ export const COPY = {
   valueFails: 'No clear value at this price',
 } as const;
 
+export type PickBasis = 'market' | 'market+model' | 'model_only';
+
+type BasisItem = { basis?: string; validated?: boolean };
+
+/** What a probability is made of, in plain words. Anything unknown reads as an early estimate. */
+export function basisLabel(item: BasisItem): { label: string; tone: 'good' | 'warn' | 'neutral' } {
+  if (item.basis === 'market+model') {
+    return { label: 'Bookmaker + our model', tone: 'good' };
+  }
+  if (item.basis === 'market') {
+    return { label: 'Bookmaker implied', tone: 'neutral' };
+  }
+  return { label: `${COPY.early}: ${COPY.earlyHint}`, tone: 'warn' };
+}
+
+/** True when the chance comes from the bookmaker price (with or without a model adjustment). */
+export function isBookmakerBacked(item: BasisItem): boolean {
+  return item.basis === 'market' || item.basis === 'market+model';
+}
+
 export const QUICK_TARGETS = [1.5, 1.8, 2, 2.5, 3, 5, 10];
 
 export type MarketFamily = '1x2' | 'goals' | 'btts' | 'corners' | 'shots';

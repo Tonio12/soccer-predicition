@@ -9,13 +9,26 @@ from app.services.evidence import now_utc
 
 def model_status_factor(forecast) -> dict:
     """Every published market says whether its probability was validated."""
-    validated = bool((forecast.evidence or {}).get("validated"))
-    return {
-        "label": "Model status",
-        "explanation": "Tested on past results: it beat a simple baseline on matches it had not seen."
-        if validated
-        else "Early estimate: not enough past results to trust yet. This is a rough guide, not a track record.",
-    }
+    evidence = forecast.evidence or {}
+    basis = evidence.get("basis", "model_only")
+    if basis == "market":
+        explanation = (
+            "Bookmaker implied: the bookmaker's price with its margin removed. "
+            "We make no claim to beat it."
+        )
+    elif basis == "market+model":
+        explanation = (
+            "Bookmaker price adjusted by our model, which improved on the price "
+            "over matches it had not seen."
+        )
+    elif evidence.get("validated"):
+        explanation = "Tested on past results: it beat a simple baseline on matches it had not seen."
+    else:
+        explanation = (
+            "Early estimate: not enough past results to trust yet. "
+            "This is a rough guide, not a track record."
+        )
+    return {"label": "Model status", "explanation": explanation}
 
 
 def seed_1x2_odds(db):

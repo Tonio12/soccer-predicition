@@ -161,6 +161,7 @@ export type BoardPick = {
   probability: number;
   lower: number | null;
   tested: boolean;
+  basis?: 'market' | 'market+model' | 'model_only';
   enough_data: boolean;
   good_value: boolean;
   edge: number;
@@ -258,6 +259,7 @@ export type CampaignPreviewSlip = {
     probability: number;
     probabilityLower: number | null;
     validated: boolean;
+    basis?: 'market' | 'market+model' | 'model_only';
     valuePasses: boolean;
   }>;
 };

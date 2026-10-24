@@ -3,7 +3,7 @@ import { memo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { GlassCard } from '@/src/components/glass/GlassCard';
-import { COPY } from '@/src/lib/campaignBuilder';
+import { basisLabel, isBookmakerBacked } from '@/src/lib/campaignBuilder';
 import { StatusChip } from '@/src/components/glass/StatusChip';
 import { TeamBadge } from '@/src/components/glass/TeamBadge';
 import { Icon } from '@/src/components/ui/Icon';
@@ -40,8 +40,8 @@ function MatchCardView({ bundle, timeZone, saved, onToggleSave }: MatchCardProps
       ? Math.min(99, Math.max(1, Math.round(headlinePick.probability * 100)))
       : null;
   const modelLine = headlinePick
-    ? headlinePercent != null && !headlinePick.label.includes('% model probability')
-      ? `${headlinePick.label} · ${headlinePercent}% model probability`
+    ? headlinePercent != null && !/% (model probability|implied by)/.test(headlinePick.label)
+      ? `${headlinePick.label} · ${headlinePercent}% ${isBookmakerBacked(headlinePick) ? 'implied by the bookmaker price' : 'model probability'}`
       : headlinePick.label
     : prediction && percents && !probabilitiesInvalid && prediction.predictedOutcome
       ? pickLine({
@@ -122,8 +122,8 @@ function MatchCardView({ bundle, timeZone, saved, onToggleSave }: MatchCardProps
           </Text>
           {headlinePick ? (
             <StatusChip
-              label={headlinePick.validated ? COPY.tested : `${COPY.early}: ${COPY.earlyHint}`}
-              tone={headlinePick.validated ? 'good' : 'warn'}
+              label={basisLabel(headlinePick).label}
+              tone={basisLabel(headlinePick).tone}
             />
           ) : null}
         </View>

@@ -1198,6 +1198,7 @@ def _leg_out(leg: CampaignLeg, db: Session) -> CampaignLegOut:
     forecast = db.get(Forecast, evidence.forecast_id) if evidence else None
     return CampaignLegOut(
         validated=bool(forecast and forecast.evidence.get("validated", False)),
+        basis=forecast.evidence.get("basis", "model_only") if forecast else "model_only",
         selection=evidence.selection if evidence else None,
         book=evidence.book if evidence else None,
         forecastId=evidence.forecast_id if evidence else None,

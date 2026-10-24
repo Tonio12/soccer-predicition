@@ -500,12 +500,20 @@ def _selection_candidates(
         if (market, selection) in published:
             status = "published"
             reason = None
+        basis = forecast.evidence.get("basis", "model_only")
+        chance = (
+            "implied by the bookmaker price"
+            if basis == "market"
+            else "implied by the bookmaker price, adjusted by our model"
+            if basis == "market+model"
+            else "model probability"
+        )
         out.append(
             CandidateOut(
                 market=market,
                 family=spec.family,
                 selection=selection,
-                label=f"{selection_title(match, market, selection)} · {model_percent(probability)}% model probability",
+                label=f"{selection_title(match, market, selection)} · {model_percent(probability)}% {chance}",
                 probability=probability,
                 quotedOdds=odds,
                 book=book,
@@ -513,6 +521,7 @@ def _selection_candidates(
                 reason=reason,
                 isProMarket=is_pro_market(market),
                 validated=bool(forecast.evidence.get("validated", False)),
+                basis=basis,
             )
         )
     out.sort(
@@ -555,6 +564,7 @@ def _headline_pick(db: Session, match: Match, at, batches: dict) -> HeadlinePick
         book=best.book,
         isProMarket=best.isProMarket,
         validated=best.validated,
+        basis=best.basis,
     )
 
 
@@ -667,6 +677,7 @@ def assemble_bundle(db: Session, match: Match, compact: bool = False) -> MatchBu
     frozen = latest_forecast(db, match.id, "1x2")
     if prediction and frozen:
         prediction.forecastId = frozen.id
+        prediction.basis = frozen.evidence.get("basis", "model_only")
         prediction.rawProbabilities = frozen.raw
         prediction.marketProbabilities = frozen.market_probabilities
         prediction.dataCutoff = _iso(frozen.data_cutoff)

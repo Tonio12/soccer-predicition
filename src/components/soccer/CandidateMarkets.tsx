@@ -2,7 +2,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { GlassCard } from '@/src/components/glass/GlassCard';
 import { StatusChip } from '@/src/components/glass/StatusChip';
-import { COPY } from '@/src/lib/campaignBuilder';
+import { basisLabel, COPY } from '@/src/lib/campaignBuilder';
 import { PlanGate } from '@/src/components/soccer/PlanGate';
 import { Text } from '@/src/components/ui/Text';
 import { space } from '@/src/theme/tokens';
@@ -44,8 +44,8 @@ export function CandidateMarkets({ candidates, isPro }: CandidateMarketsProps) {
             <Text variant="body">{item.label}</Text>
             <View style={styles.chips}>
               <StatusChip
-                label={item.validated ? COPY.tested : `${COPY.early}: ${COPY.earlyHint}`}
-                tone={item.validated ? 'good' : 'warn'}
+                label={basisLabel(item).label}
+                tone={basisLabel(item).tone}
               />
               <StatusChip
                 label={VALUE_CHIP[item.status]?.label ?? item.status}

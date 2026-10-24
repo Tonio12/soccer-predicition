@@ -27,6 +27,7 @@ export type Prediction = {
   marketProbabilities?: Record<string, number> | null;
   dataCutoff?: string | null;
   validated?: boolean;
+  basis?: 'market' | 'market+model' | 'model_only';
   matchId: string;
   probabilities: { home: number; draw: number; away: number };
   predictedOutcome: Outcome;
@@ -191,6 +192,7 @@ export type MarketCandidate = {
   reason?: string | null;
   isProMarket?: boolean;
   validated?: boolean;
+  basis?: 'market' | 'market+model' | 'model_only';
 };
 
 export type HeadlinePick = {
@@ -203,6 +205,7 @@ export type HeadlinePick = {
   book?: string | null;
   isProMarket?: boolean;
   validated?: boolean;
+  basis?: 'market' | 'market+model' | 'model_only';
 };
 
 export type SameGameBuilderLeg = {
@@ -244,6 +247,7 @@ export type MatchBundle = {
 
 export type CampaignLeg = {
   validated?: boolean;
+  basis?: 'market' | 'market+model' | 'model_only';
   selection?: string | null;
   book?: string | null;
   forecastId?: number | null;
