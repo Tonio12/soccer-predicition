@@ -127,3 +127,59 @@ def test_only_stale_forecasts_are_regenerated_oldest_first_and_bounded(db, monke
     db.commit()
     assert orf.regenerate_stale_forecasts(db) == 2
     assert calls == [["oldest", "older"]]
+
+
+@pytest.fixture
+def quota():
+    from app.services import provider_budget
+
+    provider_budget.reset()
+    yield provider_budget
+    provider_budget.reset()
+
+
+def _limit_in_a_200(monkeypatch):
+    body = {"errors": {"requests": "You have reached the request limit for the day"}, "response": []}
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, json=body)
+
+    monkeypatch.setattr(
+        orf, "_client",
+        lambda d: cached_client(d, base_url="https://v3.example", transport=httpx.MockTransport(handler)),
+    )
+    return calls
+
+
+def test_a_day_limit_reported_inside_a_200_stops_the_cycle_until_the_quota_resets(db, provider, quota, monkeypatch):
+    fixture(db, "a", offset=2)
+    fixture(db, "b", offset=3)
+    db.commit()
+    calls = _limit_in_a_200(monkeypatch)
+    backoffs = []
+    monkeypatch.setattr(orf, "_mark_rate_limited", backoffs.append)
+    run = orf.run_cycle(db)
+    assert run.stopped == "rate_limited"
+    assert len(calls) == 1  # the next 176 calls are not spent on the same answer
+    assert backoffs and backoffs[0] > 65  # until the quota resets, not a minute
+
+
+def test_cycle_does_not_spend_requests_the_provider_says_are_gone(db, provider, quota):
+    fixture(db, "a", offset=2)
+    db.commit()
+    quota.observe({"x-ratelimit-requests-limit": "100", "x-ratelimit-requests-remaining": "1"})
+    run = orf.run_cycle(db)
+    assert run.stopped == "daily_budget" and provider["calls"] == 0
+
+
+def test_cycle_paces_calls_to_the_per_minute_limit(db, provider, quota, monkeypatch):
+    fixture(db, "a", offset=2)
+    db.commit()
+    quota.observe({"x-ratelimit-limit": "10", "x-ratelimit-requests-limit": "100", "x-ratelimit-requests-remaining": "100"})
+    slept = []
+    monkeypatch.setattr(quota.time, "sleep", slept.append)
+    orf.run_cycle(db)
+    assert provider["calls"] == 2
+    assert len(slept) == 1 and 6 < slept[0] <= 6.9  # one gap between the two calls

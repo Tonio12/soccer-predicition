@@ -12,6 +12,7 @@ stops for the day once the shared daily request budget is used.
 from __future__ import annotations
 
 import logging
+import time
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -34,6 +35,7 @@ from app.services.apifootball import (
     _store_book_odds,
     api_football_available,
 )
+from app.services import provider_budget
 from app.services.evidence import now_utc, utc
 from app.services.http_cache import cached_client
 
@@ -119,26 +121,37 @@ def run_cycle(db: Session, now: datetime | None = None) -> OddsRefreshRun:
         run.fixtures_due = len(due)
         refreshed: list[str] = []
         errors: list[str] = []
+        last_call = None
         with _client(db) as client:
             for match, fixture_id in due[: settings.odds_max_fixtures_per_cycle]:
-                if settings.statistics_daily_budget - calls_today(db, now) <= len(PREFERRED_BOOKS):
+                if settings.statistics_daily_budget - calls_today(db, now) <= len(
+                    PREFERRED_BOOKS
+                ) or provider_budget.day_spent(len(PREFERRED_BOOKS)):
                     run.stopped = "daily_budget"
                     break
                 try:
                     stored = 0
                     for book_name, book_id in PREFERRED_BOOKS:
+                        provider_budget.pace(last_call)
                         response = client.get(
                             "/odds", params={"fixture": fixture_id, "bookmaker": book_id}
                         )
+                        last_call = time.monotonic()
                         code = getattr(response, "status_code", 200)
                         if code == 429:
-                            _mark_rate_limited()
+                            _mark_rate_limited(provider_budget.backoff_seconds())
                             run.stopped = "rate_limited"
                             break
                         if code != 200:
                             errors.append(f"{fixture_id}: HTTP {code}")
                             continue
-                        payload = (response.json() or {}).get("response") or []
+                        body = response.json() or {}
+                        if provider_budget.quota_error(body):
+                            # The provider reports an exhausted quota inside a 200.
+                            _mark_rate_limited(provider_budget.backoff_seconds())
+                            run.stopped = "rate_limited"
+                            break
+                        payload = body.get("response") or []
                         if not payload:
                             continue
                         raw_update = payload[0].get("update")

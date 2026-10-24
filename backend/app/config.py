@@ -166,6 +166,9 @@ class Settings(BaseSettings):
     # Scheduled bookmaker price refresh (services/odds_refresher.py).
     odds_refresh_enabled: bool = True
     odds_refresh_minutes: int = 15
+    # Share of the provider's daily requests kept for odds; head-to-head, statistics,
+    # injuries and lineups may use only the rest (services/provider_budget.py).
+    odds_reserve_share: float = 0.8
     odds_horizon_hours: int = 72
     odds_max_fixtures_per_cycle: int = 60
     # Health reports "stale" when the newest price is older than this and matches are

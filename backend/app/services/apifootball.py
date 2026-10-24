@@ -19,6 +19,7 @@ from app.models import (
     QuoteEvidence,
     Team,
 )
+from app.services import provider_budget
 from app.services.evidence import utc
 from app.services.http_cache import cached_client
 from app.services.market_specs import parse_market
@@ -594,7 +595,7 @@ def _api_score(row: dict) -> tuple[int | None, int | None]:
 
 def _rows_from_response(response: httpx.Response) -> list[dict]:
     if response.status_code == 429:
-        _mark_rate_limited()
+        _mark_rate_limited(provider_budget.backoff_seconds())
         return []
     if response.status_code != 200:
         return []
@@ -606,7 +607,7 @@ def _rows_from_response(response: httpx.Response) -> list[dict]:
     if errors:
         text = str(errors).lower()
         if "limit" in text or "too many" in text:
-            _mark_rate_limited()
+            _mark_rate_limited(provider_budget.backoff_seconds())
         return []
     return list(body.get("response") or [])
 
@@ -1240,7 +1241,7 @@ def ingest_api_football_odds(
                     )
                     fetched += 1
                     if response.status_code == 429:
-                        _mark_rate_limited()
+                        _mark_rate_limited(provider_budget.backoff_seconds())
                         rate_limited = True
                         break
                     payload = (

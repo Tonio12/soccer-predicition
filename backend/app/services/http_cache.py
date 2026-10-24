@@ -16,6 +16,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.models import ApiCacheEntry, ApiCallLog
+from app.services import provider_budget
 from app.services.evidence import now_utc, utc
 
 FINISHED = {"FT", "AET", "PEN", "CANC", "AWD", "WO", "PST", "ABD"}
@@ -110,8 +111,16 @@ class CachedClient:
                 return httpx.Response(
                     entry.status, json=entry.body, request=httpx.Request("GET", str(url))
                 )
+            if not provider_budget.is_essential(_path(url)) and not provider_budget.background_allowed():
+                # Odds come first: the day's remaining requests are reserved for them.
+                return httpx.Response(
+                    429,
+                    json={"errors": {"budget": "reserved for odds"}, "response": []},
+                    request=httpx.Request("GET", str(url)),
+                )
             response = self._client.get(url, params=params, **kwargs)
             code = getattr(response, "status_code", 200)
+            provider_budget.observe(getattr(response, "headers", {}) or {})
             store.add(
                 ApiCallLog(
                     provider=self._provider,
@@ -126,6 +135,8 @@ class CachedClient:
                     body = response.json()
                 except ValueError:
                     body = None
+            if code == 200 and provider_budget.quota_error(body):
+                provider_budget.mark_day_spent()
             if code == 200 and body is not None and not _is_provider_error(body):
                 ttl = ttl_for(url, params, body, at)
                 status = 200
