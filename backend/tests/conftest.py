@@ -51,3 +51,13 @@ def fresh_read_caches(monkeypatch):
     yield
     catalog_cache.clear()
     board.clear_boards()
+
+
+@pytest.fixture(autouse=True)
+def fresh_provider_quota():
+    # The provider quota is process state learned from responses; no test inherits another's.
+    from app.services import provider_budget
+
+    provider_budget.reset()
+    yield
+    provider_budget.reset()

@@ -83,7 +83,7 @@ def test_rate_limit_stops_the_cycle(db, provider, monkeypatch):
     db.commit()
     provider["status"] = 429
     marked = []
-    monkeypatch.setattr(orf, "_mark_rate_limited", lambda: marked.append(1))
+    monkeypatch.setattr(orf, "_mark_rate_limited", lambda seconds=None: marked.append(seconds))
     run = orf.run_cycle(db)
     assert run.stopped == "rate_limited" and marked and provider["calls"] == 1
 
