@@ -31,7 +31,12 @@ import numpy as np
 
 from app.config import settings
 from app.modeling.core import fit_model, market_probabilities, score_grid
-from app.modeling.evaluation import paired_loss_interval, probability_metrics, wilson
+from app.modeling.evaluation import (
+    benchmark_interval,
+    paired_loss_interval,
+    probability_metrics,
+    wilson,
+)
 from app.modeling.pipeline import (
     ForecastInputs,
     MarketPolicy,
@@ -971,6 +976,7 @@ def after_records(items, market, policy, fit_choice, bounds, anchor_fit):
                 "actual": item["outcomes"][market],
                 "block": block_of(item["day"], bounds, anchor_fit),
                 "priced": item["priced"],
+                "implied": item["implied"].get(market),
                 "p": probs,
                 "raw": raw,
                 "source": source,
@@ -978,6 +984,47 @@ def after_records(items, market, policy, fit_choice, bounds, anchor_fit):
             }
         )
     return records
+
+
+def bookmaker_comparison(records, legacy_by_id, model_weight):
+    """Every served series scored on priced fixtures, with the bookmaker as the benchmark.
+
+    Series: `bookmaker` (the margin-free consensus), `served_before` (the old stack with
+    the guessed market anchor), `model_only`, `served_after` (consensus blended with the
+    model at the fitted weight) and `raw_model`. The interval is the paired day-block 95%
+    interval of log loss versus the bookmaker; wholly below zero means better than the price.
+    """
+    rows = [
+        r for r in records if r.get("implied") and set(r["implied"]) == set(r["p"])
+    ]
+    series = {
+        "bookmaker": lambda r: r["implied"],
+        "served_before": lambda r: (legacy_by_id.get(r["id"]) or {}).get("final"),
+        "model_only": lambda r: r["p"],
+        "served_after": lambda r: _mix(r["implied"], r["p"], model_weight),
+        "raw_model": lambda r: r["raw"],
+    }
+    out = {"n": len(rows), "model_weight": model_weight}
+    for name, probabilities in series.items():
+        scored = [
+            {
+                "p": probabilities(r),
+                "actual": r["actual"],
+                "date": r["date"],
+                "bookmaker": r["implied"],
+            }
+            for r in rows
+            if probabilities(r)
+        ]
+        metrics = probability_metrics(scored)
+        out[name] = {
+            "n": metrics["n"],
+            "log_loss": metrics["log_loss"],
+            "brier": metrics["brier"],
+            "rps": metrics["rps"],
+            "vs_bookmaker_95": None if name == "bookmaker" else benchmark_interval(scored),
+        }
+    return out
 
 
 def lower_bins(records):
@@ -1100,6 +1147,12 @@ def run(db, families=("goals", "corners", "shots"), before_only=False, log=print
                 sum(r["validated"] for r in report) / len(report) if report else None
             )
             served["priced"] = score([r for r in report if r["priced"]])
+            blend = decision.get("blend") or {}
+            served["vs_bookmaker"] = bookmaker_comparison(
+                report,
+                legacy_by_id,
+                float(blend.get("model_weight", 0.0)) if blend.get("enabled") else 0.0,
+            )
             served["raw_model"] = score(report, "raw")
             result["after"][market] = {"report": served, "decision": decision}
             config_entry = {

@@ -109,3 +109,35 @@ def test_full_run_writes_gated_config(db, monkeypatch, tmp_path):
         if layer.get("enabled"):
             assert gate["passed"] and gate["interval_95"][1] < 0
     assert config["families"]["goals"]["fitted"]["penalty"] == 20.0
+
+
+def _priced_record(i, hit):
+    return {
+        "id": f"m{i}",
+        "date": f"2026-03-{1 + i % 28:02d}T12:00:00+00:00",
+        "actual": "home" if hit else "away",
+        "implied": {"home": 0.60, "away": 0.40},
+        "p": {"home": 0.70, "away": 0.30},
+        "raw": {"home": 0.65, "away": 0.35},
+    }
+
+
+def test_bookmaker_comparison_scores_every_series_against_the_price():
+    records = [_priced_record(i, hit=i % 3 != 0) for i in range(120)]
+    legacy = {r["id"]: {"final": {"home": 0.62, "away": 0.38}} for r in records}
+    table = lb.bookmaker_comparison(records, legacy, model_weight=0.2)
+    assert table["n"] == 120
+    for name in ("bookmaker", "served_before", "model_only", "served_after", "raw_model"):
+        assert table[name]["n"] == 120
+        assert table[name]["rps"] is not None and table[name]["log_loss"] is not None
+    assert table["bookmaker"]["vs_bookmaker_95"] is None
+    assert table["served_after"]["vs_bookmaker_95"] is not None
+    blended = lb._mix(records[0]["implied"], records[0]["p"], 0.2)
+    assert blended["home"] == pytest.approx(0.62)
+
+
+def test_bookmaker_comparison_skips_unpriced_fixtures():
+    records = [_priced_record(i, True) for i in range(40)]
+    for r in records[:10]:
+        r["implied"] = None
+    assert lb.bookmaker_comparison(records, {}, model_weight=0.0)["n"] == 30
