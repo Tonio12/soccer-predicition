@@ -178,11 +178,17 @@ def screen_selection(
         < at - timedelta(minutes=settings.prediction_max_age_minutes)
     ):
         return "stale_prediction"
-    if settings.selection_require_validated_model and not forecast.evidence.get(
-        "validated", False
+    basis = forecast.evidence.get("basis", "model_only")
+    # A bookmaker-based pick does not rest on our model's history, so the model-side
+    # checks below (data, validation, value, model withholds) do not apply to it.
+    market_based = basis == "market"
+    if (
+        settings.selection_require_validated_model
+        and basis == "model_only"
+        and not forecast.evidence.get("validated", False)
     ):
         return "model_not_validated"
-    if not forecast.evidence.get("sufficient_data", False):
+    if not market_based and not forecast.evidence.get("sufficient_data", False):
         return "insufficient_data"
     eligible = batches.get((quote.book, quote.market), {})
     if selection not in eligible or eligible[selection].id != quote.id:
@@ -197,7 +203,8 @@ def screen_selection(
         return "invalid_probability"
     if lower > p:
         return "invalid_probability"
-    if quote.odds > 1.25 / raw:
+    reference = (forecast.market_probabilities or {}).get(selection) if market_based else raw
+    if not reference or quote.odds > 1.25 / reference:
         return "odds_too_long"
     peers = [
         no_vig(q)[selection]
@@ -206,6 +213,8 @@ def screen_selection(
     ]
     if len(peers) >= 2 and max(peers) - min(peers) > 0.12:
         return "book_disagreement"
+    if market_based:
+        return None
     if require_value and lower * quote.odds - 1 < settings.selection_min_ev:
         return "insufficient_value"
     if forecast.evidence.get("h2h_conflict_selection") == selection:

@@ -62,6 +62,7 @@ class SlipPick:
     forecast_id: int | None = None
     quote_id: int | None = None
     validated: bool = True
+    basis: str = "model_only"
 
     @property
     def ev(self) -> float:
@@ -81,6 +82,8 @@ class SlipPick:
 
 
 FAMILIES = ("1x2", "btts", "goals", "corners", "shots")
+# Bases that rest on the bookmaker price; they may fill a campaign without the early-estimate switch.
+MARKET_BASES = ("market", "market+model")
 # Corners and shots have too little stored history to validate; they only enter a slip
 # when the user explicitly includes unvalidated markets.
 THIN_FAMILIES = ("corners", "shots")
@@ -239,7 +242,12 @@ def _cached_ranked_picks(
         replace(pick, match=match)
         for pick in pool
         if rules.allows_family(pick.family)
-        and (pick.validated or rules.include_unvalidated or not settings.campaign_require_validated)
+        and (
+            pick.validated
+            or pick.basis in MARKET_BASES
+            or rules.include_unvalidated
+            or not settings.campaign_require_validated
+        )
         and not (pick.family in THIN_FAMILIES and not rules.include_unvalidated)
     ]
     if limit is None:
@@ -283,9 +291,11 @@ def _match_ranked_picks(
         if not rules.allows_family(probe.family):
             continue
         validated = bool(forecast.evidence.get("validated", False))
+        basis = forecast.evidence.get("basis", "model_only")
         if (
             settings.campaign_require_validated
             and not validated
+            and basis not in MARKET_BASES
             and not rules.include_unvalidated
         ):
             continue
@@ -319,6 +329,7 @@ def _match_ranked_picks(
                     forecast_id=forecast.id,
                     quote_id=quote.id,
                     validated=validated,
+                    basis=basis,
                 )
             )
     # Retain alternatives for EACH bookmaker, never construct a mixed-book slip.
@@ -684,6 +695,7 @@ def _pick_legs(
             forecast_id=c.forecast_id,
             quote_id=c.quote_id,
             validated=c.tested,
+            basis=c.basis,
         )
         for c in sorted(slip.legs, key=lambda leg: leg.kickoff_utc)
     ]
@@ -905,6 +917,7 @@ def _leg_public(c) -> dict:
         "probability": c.probability,
         "probabilityLower": c.lower,
         "validated": c.tested,
+        "basis": c.basis,
         "enoughData": c.enough_data,
         "valuePasses": c.good_value,
     }
@@ -1020,7 +1033,11 @@ def preview_campaign(
         "targetOdds": target,
         "days": length,
         "daysPreviewed": len(slips),
-        "unvalidatedIncluded": any(not leg["validated"] for item in slips for leg in item["legs"]),
+        "unvalidatedIncluded": any(
+            not leg["validated"] and leg.get("basis", "model_only") == "model_only"
+            for item in slips
+            for leg in item["legs"]
+        ),
         "note": (
             "Later days open as their dates approach, from the prices then. Combined odds are "
             "the product of legs from distinct matches; the joint chance is reduced for shared "

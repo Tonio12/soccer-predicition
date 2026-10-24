@@ -75,6 +75,7 @@ class Candidate:
     score: float
     forecast_id: int | None
     quote_id: int | None
+    basis: str = "model_only"
 
     @property
     def confidence(self) -> str:
@@ -92,12 +93,16 @@ def _family(market: str) -> str:
     return SlipPick(None, market, "", "", 0.0, 0.0).family  # type: ignore[arg-type]
 
 
-def rank_score(p: float, odds: float, tested: bool, enough: bool, good_value: bool) -> float:
+def rank_score(
+    p: float, odds: float, tested: bool, enough: bool, good_value: bool, basis: str = "model_only"
+) -> float:
     score = p
-    if not tested:
-        score -= 0.05
-    if not enough:
-        score -= 0.05
+    # The untested and thin-data penalties describe our model; a bookmaker-based pick has none.
+    if basis == "model_only":
+        if not tested:
+            score -= 0.05
+        if not enough:
+            score -= 0.05
     if good_value:
         score += 0.03
     if odds < 1.30:
@@ -120,6 +125,7 @@ def candidates_for(db: Session, match: Match, at: datetime | None = None) -> lis
             continue
         tested = bool(forecast.evidence.get("validated", False))
         enough = bool(forecast.evidence.get("sufficient_data", False))
+        basis = forecast.evidence.get("basis", "model_only")
         for selection, quote in quotes.items():
             p = forecast.calibrated.get(selection)
             if p is None or not math.isfinite(p) or not MIN_ODDS <= quote.odds <= MAX_ODDS:
@@ -147,9 +153,10 @@ def candidates_for(db: Session, match: Match, at: datetime | None = None) -> lis
                     enough_data=enough,
                     good_value=good,
                     edge=p * quote.odds - 1,
-                    score=rank_score(p, quote.odds, tested, enough, good),
+                    score=rank_score(p, quote.odds, tested, enough, good, basis),
                     forecast_id=forecast.id,
                     quote_id=quote.id,
+                    basis=basis,
                 )
             )
     return out

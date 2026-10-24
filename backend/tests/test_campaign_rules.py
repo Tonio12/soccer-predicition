@@ -13,6 +13,7 @@ from app.services.campaigns import (
     serialize_campaign,
 )
 from app.services.evidence import now_utc
+from app.services.quotes import screen_selection
 from test_model_engine import fixture, forecast, prices
 
 
@@ -174,3 +175,43 @@ def test_layer_copy_lists_only_applied_gated_layers():
     })
     assert text == "backtest-gated layers: mismatch · market weight 0.3"
     assert "no extra layers" in _layers_copy({"order": ["calibration"], "calibration": {}})
+
+
+def _market_forecast(db, match, p=0.72):
+    from test_board import _market_forecast as make
+
+    return make(db, match, p)
+
+
+def test_market_legs_are_eligible_for_the_strict_pool_without_the_early_estimate_switch(db):
+    from app.models import Match
+
+    match = fixture(db, "mk-a")
+    prices(db, match)
+    _market_forecast(db, match, 0.72)
+    db.commit()
+    picks = _match_ranked_picks(db, db.get(Match, "mk-a"))
+    assert picks and all(p.basis == "market" for p in picks)
+    assert all(p.model_p >= 0.70 for p in picks)
+
+
+def test_market_leg_below_the_seventy_percent_floor_is_excluded(db):
+    from app.models import Match
+
+    match = fixture(db, "mk-b")
+    prices(db, match)
+    _market_forecast(db, match, 0.65)
+    db.commit()
+    assert _match_ranked_picks(db, db.get(Match, "mk-b")) == []
+
+
+def test_market_basis_skips_the_value_rule_but_model_only_keeps_it(db):
+    match = fixture(db, "mk-c")
+    batches = prices(db, match)
+    quote = batches[("Bet365", "1x2")]["home"]
+    market = _market_forecast(db, match, 0.72)
+    # price 1.414 x lower bound 0.67 is below 1.02: only a market pick may pass anyway
+    assert screen_selection(match, market, "home", quote, batches, require_value=True) is None
+    model_only = _unvalidated(db, match)
+    model_only.lower = {"home": 0.60, "draw": 0.07, "away": 0.03}
+    assert screen_selection(match, model_only, "home", quote, batches, require_value=True) == "insufficient_value"

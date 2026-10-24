@@ -114,3 +114,18 @@ def test_positive_weight_gives_market_plus_model(db, market_first, monkeypatch):
     assert row.evidence["model_weight"] == pytest.approx(0.2)
     low, high = sorted([row.market_probabilities["home"], row.raw["home"]])
     assert low < row.calibrated["home"] < high
+
+
+def test_corners_and_shots_are_always_model_only(db, market_first):
+    from app.services.apifootball import _store_book_odds
+
+    match = _priced_future(db)
+    _store_book_odds(
+        db, match.id, "Bet365",
+        [("corners_ou_10.5", "over", 1.9), ("corners_ou_10.5", "under", 1.9)],
+        now_utc(), match.id,
+    )
+    db.flush()
+    row = make_forecast(db, match, "corners_ou_10.5", now_utc())
+    if row is not None:  # no stored corner history may mean no forecast at all
+        assert row.evidence["basis"] == "model_only"

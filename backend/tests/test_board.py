@@ -136,3 +136,59 @@ def test_twins_with_different_spellings_merge_but_other_fixtures_stay_apart(db):
     other_day = match("fd-late", "tw", "tb", "football-data", shift=600)
     kept = board.dedupe_matches([b, a, d, c, other_day], {"af-w", "af-x"})
     assert {m.id for m in kept} == {"af-w", "af-x", "fd-late"}
+
+
+def _market_forecast(db, match, p=0.72, market="1x2"):
+    from app.models import Forecast
+
+    rest = (1 - p) / 2
+    probs = {"home": p, "draw": rest, "away": rest}
+    row = Forecast(
+        match_id=match.id, market=market, generated_at=now_utc(), data_cutoff=now_utc(),
+        model_version="test", raw=probs, calibrated=probs, market_probabilities=probs,
+        lower={k: max(0.0, v - 0.05) for k, v in probs.items()}, is_demo=False,
+        evidence={"basis": "market", "validated": False, "sufficient_data": False},
+    )
+    db.add(row)
+    db.flush()
+    return row
+
+
+def test_market_basis_is_not_penalised_like_an_untested_model_pick():
+    assert board.rank_score(0.70, 1.60, False, False, False, basis="market") == pytest.approx(
+        board.rank_score(0.70, 1.60, True, True, False)
+    )
+    assert board.rank_score(0.70, 1.60, False, False, False, basis="model_only") == pytest.approx(
+        board.rank_score(0.70, 1.60, True, True, False) - 0.10
+    )
+
+
+def test_a_market_forecast_becomes_a_bookmaker_implied_candidate(db):
+    match = fixture(db, "mkt")
+    prices(db, match)
+    _market_forecast(db, match)
+    db.commit()
+    match = db.get(Match, "mkt")
+    home = [c for c in board.candidates_for(db, match) if c.selection == "home"][0]
+    assert home.basis == "market"
+    assert home.tested is False
+    assert home.public()["basis"] == "market"
+    assert home.score == pytest.approx(board.rank_score(home.probability, home.odds, False, False, home.good_value, basis="market"))
+
+
+def test_a_forecast_without_basis_reads_as_model_only(db):
+    match = fixture(db, "old")
+    prices(db, match)
+    _unvalidated(db, match)
+    db.commit()
+    candidates = board.candidates_for(db, db.get(Match, "old"))
+    assert candidates and all(c.basis == "model_only" for c in candidates)
+
+
+def test_slip_of_market_legs_multiplies_odds_across_distinct_matches():
+    from dataclasses import replace
+
+    pool = {m: [replace(cand(m, 1.4, 0.72), basis="market")] for m in "abcd"}
+    slip, _ = board.closest_slip(pool, 2.0)
+    assert slip and len({c.match_id for c in slip.legs}) == len(slip.legs)
+    assert slip.product == pytest.approx(math.prod(c.odds for c in slip.legs))

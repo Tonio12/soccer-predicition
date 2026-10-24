@@ -286,6 +286,7 @@ def make_forecast(db, match, market, at, batches=None):
     market_first = bool(
         settings.market_first_enabled
         and not demo
+        and not is_stat_family(family)
         and implied
         and set(implied) == set(spec.outcomes)
     )
