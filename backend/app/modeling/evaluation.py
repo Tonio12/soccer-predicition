@@ -15,17 +15,35 @@ def wilson(successes, n, z=1.96):
     return [max(0.0, center - half), min(1.0, center + half)]
 
 
+def rps(p, actual, order=None):
+    """Ranked probability score: squared cumulative error over the ordered outcomes."""
+    if order is None:
+        order = (
+            ["home", "draw", "away"]
+            if set(p) == {"home", "draw", "away"}
+            else sorted(p)
+        )
+    cumulative_p = cumulative_y = total = 0.0
+    for key in order[:-1]:
+        cumulative_p += p[key]
+        cumulative_y += float(key == actual)
+        total += (cumulative_p - cumulative_y) ** 2
+    return total / (len(order) - 1)
+
+
 def probability_metrics(records):
     if not records:
         return {
             "n": 0,
             "log_loss": None,
             "brier": None,
+            "rps": None,
             "accuracy": None,
             "calibration": [],
         }
     losses = []
     briers = []
+    rpss = []
     hits = 0
     bins = {}
     for r in records:
@@ -33,6 +51,7 @@ def probability_metrics(records):
         y = r["actual"]
         losses.append(-math.log(max(1e-12, p[y])))
         briers.append(sum((v - float(k == y)) ** 2 for k, v in p.items()))
+        rpss.append(rps(p, y))
         hits += max(p, key=p.get) == y
         for k, v in p.items():
             slot = bins.setdefault((k, min(9, int(v * 10))), [])
@@ -52,6 +71,7 @@ def probability_metrics(records):
         "n": len(records),
         "log_loss": float(np.mean(losses)),
         "brier": float(np.mean(briers)),
+        "rps": float(np.mean(rpss)),
         "accuracy": hits / len(records),
         "calibration": calibration,
         "start": min(r["date"] for r in records),
@@ -78,6 +98,15 @@ def paired_loss_interval(records, benchmark="baseline", draws=1000):
         selected = [blocks[i] for i in rng.integers(0, len(blocks), len(blocks))]
         means.append(sum(map(sum, selected)) / sum(map(len, selected)))
     return [float(x) for x in np.quantile(means, [0.025, 0.975])]
+
+
+def benchmark_interval(records, benchmark="bookmaker", draws=1000):
+    """Paired day-block interval of log loss versus the benchmark.
+
+    Each record carries the benchmark's probabilities under `r[benchmark]`; negative
+    values favour the served probabilities.
+    """
+    return paired_loss_interval(records, benchmark=benchmark, draws=draws)
 
 
 def selection_metrics(records):
