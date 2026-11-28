@@ -431,7 +431,6 @@ COMPETITION_IDENTITIES = {
     "sudamericana": ("CONMEBOL Sudamericana", "World"),
     "nations": ("UEFA Nations League", "World"),
     "afcon": ("Africa Cup of Nations - Qualification", "World"),
-    "afcon": ("Africa Cup of Nations - Qualification", "World"),
     "jupiler": ("Jupiler Pro League", "Belgium"),
 }
 

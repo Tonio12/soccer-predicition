@@ -1,0 +1,5 @@
+target-version = "py312"
+
+[lint]
+# Start with rules that catch real bugs; style rules are a follow-up.
+select = ["E9", "F"]

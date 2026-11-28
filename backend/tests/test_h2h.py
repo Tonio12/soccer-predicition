@@ -136,7 +136,7 @@ def test_support_layer_shrinks_high_over_when_shots_imply_low_scoring(db):
     from app.models import Match, ResultObservation, StatObservation
     from test_model_engine import fixture
 
-    match = fixture(db, id="layers-shots")
+    fixture(db, id="layers-shots")
     at = now_utc()
     # Low-shot, low-goal history for both sides → support implies fewer goals.
     for i in range(6):

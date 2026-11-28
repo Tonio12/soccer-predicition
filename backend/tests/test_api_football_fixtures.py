@@ -524,7 +524,7 @@ def test_live_snapshot_reuses_stored_window(db, monkeypatch):
     from app.config import settings as app_settings
     from app.services import ingest
 
-    ingest._last_live_refresh = 0.0
+    ingest._last_live_refresh = None
     hits = []
     monkeypatch.setattr(app_settings, "football_data_token", "")
     monkeypatch.setattr(
@@ -537,6 +537,6 @@ def test_live_snapshot_reuses_stored_window(db, monkeypatch):
     )
     assert ingest.refresh_live_snapshot(db) == 2
     assert hits == ["pending", "full"]
-    ingest._last_live_refresh = 0.0
+    ingest._last_live_refresh = None
     assert ingest.refresh_live_snapshot(db) == 0
     assert hits == ["pending", "full"]
