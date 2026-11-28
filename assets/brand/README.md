@@ -1,23 +1,26 @@
 # Soccer Predictions brand assets
 
-Identity: ivory football-pitch mark with a central ball, on forest green. The app name remains Soccer Predictions. Built-in imagegen produced the master artwork and the Matchday Journal stadium photograph; platform exports are resized from the masters.
+Identity: the blue rounded-diamond mark with a headset and amber signal waves, on white.
+`logo-source.png` is the single master; every other icon is exported from it by
+`build_logo_assets.py` (`python3 assets/brand/build_logo_assets.py`, needs Pillow and numpy).
+The script removes the white background by unmixing against the logo's three flat colours, so
+the transparent mark has clean edges on any surface.
 
-## Files
+## Exports
 
-- `../images/brand-icon-master.png`: original generated full-bleed square master.
-- `../images/brand-app-icon.png`: 1024 × 1024 opaque app icon; configured in app.json.
-- `../images/brand-logo.png`: 512 × 512 reusable solid logo.
-- `../images/brand-favicon.png`: 64 × 64 web favicon; configured in app.json.
-- `../images/matchday-journal-stadium.png`: sunset stadium artwork used by Home.
+In `../images/`:
+- `brand-app-icon.png`, `icon.png`: 1024 × 1024 opaque; `brand-app-icon.png` is the one app.json uses.
+- `brand-logo.png`: 512 × 512 on white. `brand-mark.png`: transparent mark.
+- `android-icon-foreground.png` (inside the 66% safe zone), `-background.png` (flat white),
+  `-monochrome.png` (white silhouette).
+- `splash-icon.png`: transparent mark; the splash colour is set in app.json.
+- `brand-favicon.png` (64), `favicon.png` (48): white rounded tile so the dark-blue mark reads on dark tabs.
 
-Transparent/adaptive/splash exports are pending cleanup authorization; rejected noisy imagegen variants are not product assets.
+In `../../public/` (served at the site root by the static web export, linked from `app/+html.tsx`):
+- `favicon.ico` (16/32/48), `favicon-16x16.png`, `favicon-32x32.png`, `apple-touch-icon.png` (180).
+- `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `manifest.webmanifest`.
 
-## Generation prompts
+## Notes
 
-Icon art direction: full-bleed forest-green square; centered ivory football pitch and ball symbol; no text, no rounded outer mask, no small lettering. Clear sports identity and readable silhouette.
-
-Stadium art direction: landscape football stadium at sunset, crowd in the foreground, dark left area for editable white Home heading, forest-green turf and warm sky, no UI or added text.
-
-## Implementation notes
-
-The operating system supplies app-icon corner masks. Keep the iOS source square and opaque. Launcher icon and native splash changes require a new native build; Expo Go is not a native launch-branding verification environment. Existing assets remain in place for reference.
+The operating system supplies app-icon corner masks, so native icons stay square and opaque.
+Launcher icon and native splash changes need a new native build; Expo Go does not show them.
