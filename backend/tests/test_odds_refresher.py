@@ -120,7 +120,7 @@ def test_only_stale_forecasts_are_regenerated_oldest_first_and_bounded(db, monke
     )
     monkeypatch.setattr("app.config.settings.forecast_regen_per_cycle", 2)
     for mid, age in (("fresh", 10), ("old", 500), ("older", 900), ("oldest", 1500)):
-        match = fixture(db, mid, offset=5)
+        fixture(db, mid, offset=5)
         db.add(Forecast(match_id=mid, market="1x2", generated_at=now_utc() - timedelta(minutes=age),
                         data_cutoff=now_utc(), model_version="t", raw={}, calibrated={}, lower={},
                         is_demo=False, evidence={}))
