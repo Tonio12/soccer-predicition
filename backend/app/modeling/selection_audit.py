@@ -26,7 +26,6 @@ from app.services.campaigns import (
     _lower_joint,
     _product,
     list_active_campaigns,
-    local_day_key,
     today_key,
 )
 from app.services.evidence import now_utc
