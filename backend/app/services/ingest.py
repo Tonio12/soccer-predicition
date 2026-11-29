@@ -306,7 +306,7 @@ def ingest_football_data(db: Session) -> int:
     return count
 
 
-_last_live_refresh = 0.0
+_last_live_refresh: float | None = None  # None = never refreshed in this process
 _LIVE_REFRESH_SECONDS = 45.0
 _FD_IDLE_SECONDS = 15 * 60
 _LIVE_SNAPSHOT_KEY = "live-snapshot"
@@ -335,7 +335,7 @@ def refresh_live_snapshot(db: Session) -> int:
     from app.services.match_data import recent_attempt, record_attempt
 
     now = time.monotonic()
-    if now - _last_live_refresh < _LIVE_REFRESH_SECONDS:
+    if _last_live_refresh is not None and now - _last_live_refresh < _LIVE_REFRESH_SECONDS:
         return 0
     if recent_attempt(db, _LIVE_SNAPSHOT_KEY, _LIVE_REFRESH_SECONDS / 3600):
         _last_live_refresh = now
