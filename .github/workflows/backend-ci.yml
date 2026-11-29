@@ -2,10 +2,10 @@ name: Backend CI
 
 on: 
   pull_request:
-    path: ["backend/**", ".github/workflows/backend-ci.yml"]
+    paths: ["backend/**", ".github/workflows/backend-ci.yml"]
   push:
     branches: [main]
-    path: ["backend/**", ".github/workflows/backend-ci.yml"]
+    paths: ["backend/**", ".github/workflows/backend-ci.yml"]
 
 
 concurrency:
