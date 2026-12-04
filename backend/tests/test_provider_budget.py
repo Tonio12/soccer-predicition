@@ -1,7 +1,7 @@
 """Odds calls come first: background fetches yield to the provider's own quota."""
 
 from datetime import datetime, timezone
-import time
+
 
 import httpx
 import pytest
