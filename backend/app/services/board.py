@@ -19,9 +19,8 @@ import hashlib
 import math
 import threading
 import time
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
-from itertools import combinations
 
 from sqlalchemy.orm import Session, joinedload
 
@@ -32,7 +31,6 @@ from app.services.campaigns import (
     THIN_FAMILIES,
     BuildRules,
     SlipPick,
-    _selection_label,
     joint_probability,
     leg_limit,
     market_label,
@@ -371,8 +369,8 @@ def unreachable_reason(pool: dict[str, list[Candidate]], target: float, reach: f
         return "There are no priced selections for these choices right now."
     if closest is None:
         return (
-            f"Fewer than two matches have a usable price in your choices, so no combination can "
-            f"be formed. Add leagues or markets."
+            "Fewer than two matches have a usable price in your choices, so no combination can "
+            "be formed. Add leagues or markets."
         )
     if abs(math.log(closest.product / target)) <= TOLERANCE:
         return None
@@ -435,7 +433,6 @@ _building: set[str] = set()
 
 def board_snapshot(db: Session, time_zone: str = "UTC"):
     """Serialised board with an ETag, built on first use then kept by the refresher."""
-    import json
 
     with _lock:
         entry = _board.get(time_zone)

@@ -1,6 +1,7 @@
 """Odds calls come first: background fetches yield to the provider's own quota."""
 
 from datetime import datetime, timezone
+import time
 
 import httpx
 import pytest
@@ -65,7 +66,7 @@ def test_backoff_is_a_minute_for_a_burst_and_until_midnight_when_the_day_is_spen
     pb.observe(dict(FREE, **{"x-ratelimit-remaining": "0"}))
     assert pb.backoff_seconds() == pytest.approx(65)
     pb.observe(dict(FREE, **{"x-ratelimit-requests-remaining": "0"}))
-    assert 65 < pb.backoff_seconds(datetime(2026, 10, 24, 13, 0, tzinfo=timezone.utc)) <= 11 * 3600 + 120
+    assert 65 < pb.backoff_seconds(datetime.now(timezone.utc).replace(hour=13, minute=0, second=0, microsecond=0)) <= 11 * 3600 + 120
 
 
 def test_min_interval_follows_the_per_minute_limit():
