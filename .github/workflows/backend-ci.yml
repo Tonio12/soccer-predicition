@@ -51,4 +51,4 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-      - run: docker build -t soccer-api: ci .
+      - run: docker build -t soccer-api:ci .
