@@ -3,18 +3,11 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.db import SessionLocal, get_db
 from app.models import Match
-from app.schemas import CatalogOut, MatchBundleOut
+from app.schemas import MatchBundleOut
 from app.config import settings
 from app.services import catalog_cache, warmup
-from app.services.campaigns import (
-    current_stake,
-    get_active_campaign,
-    list_campaigns,
-    serialize_campaign,
-)
-from app.services.catalog import assemble_bundle, list_bundles
+from app.services.catalog import assemble_bundle
 from app.services.poisson import refresh_upcoming_predictions
-from app.services.weekend_board import weekend_board
 
 router = APIRouter(prefix="/v1", tags=["matches"])
 

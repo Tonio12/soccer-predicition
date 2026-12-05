@@ -5,7 +5,7 @@ import math
 import pytest
 from starlette.requests import Request
 
-from app.models import Match, ProviderFixture, Team
+from app.models import Match, Team
 from app.services import board
 from app.services.evidence import now_utc
 from test_campaign_rules import _unvalidated
