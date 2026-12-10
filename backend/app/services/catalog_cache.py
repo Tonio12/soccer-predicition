@@ -16,7 +16,6 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
-from app.config import settings
 
 logger = logging.getLogger("catalog_cache")
 

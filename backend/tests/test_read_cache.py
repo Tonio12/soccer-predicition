@@ -1,8 +1,6 @@
 """Precomputed reads: the cached preview path equals the live one; catalog snapshots and ETags."""
 
-from datetime import datetime, timezone
 
-import pytest
 
 from app.services import campaigns, catalog_cache
 from app.services.campaigns import BuildRules, _match_ranked_picks, preview_campaign

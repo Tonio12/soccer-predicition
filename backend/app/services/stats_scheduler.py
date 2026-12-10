@@ -22,7 +22,6 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import (
-    ApiCallLog,
     IngestionAttempt,
     Match,
     StatisticsJob,
