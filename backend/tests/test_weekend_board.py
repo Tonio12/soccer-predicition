@@ -1,12 +1,13 @@
 from datetime import datetime, timezone
 
+from test_model_engine import fixture, forecast, prices
+
 from app.services.evidence import now_utc
 from app.services.weekend_board import (
     _trivial_total,
     weekend_board,
     weekend_day_keys,
 )
-from test_model_engine import fixture, forecast, prices
 
 
 def _at(iso: str) -> datetime:

@@ -133,8 +133,9 @@ def test_support_layer_noops_without_shot_coverage(db):
 
 
 def test_support_layer_shrinks_high_over_when_shots_imply_low_scoring(db):
-    from app.models import Match, ResultObservation, StatObservation
     from test_model_engine import fixture
+
+    from app.models import Match, ResultObservation, StatObservation
 
     fixture(db, id="layers-shots")
     at = now_utc()
@@ -260,9 +261,10 @@ def test_enrich_h2h_statistics_stores_meeting_stats(db, monkeypatch):
     from datetime import timedelta
     from unittest.mock import patch
 
+    from test_model_engine import fixture
+
     from app.models import HeadToHeadSnapshot, Match
     from app.services.h2h import enrich_h2h_statistics
-    from test_model_engine import fixture
 
     match = fixture(db, id="h2h-stats")
     at = now_utc()

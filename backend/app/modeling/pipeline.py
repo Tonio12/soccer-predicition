@@ -19,7 +19,12 @@ from datetime import datetime
 from pathlib import Path
 
 from app.config import settings
-from app.modeling.core import baseline, expected_counts, market_probabilities, score_grid
+from app.modeling.core import (
+    baseline,
+    expected_counts,
+    market_probabilities,
+    score_grid,
+)
 from app.services.market_specs import is_stat_family, parse_market
 
 CONFIG_PATH = Path(__file__).with_name("layer_config.json")
@@ -261,7 +266,11 @@ def form_stage(inputs, market, probs, weights=None):
 
 def h2h_stage(inputs, market, probs, scale=None):
     """H2H residual blend. `scale=None` is the legacy n/(n+3) rule with its cap."""
-    from app.services.h2h import blend_probabilities, h2h_count_market, h2h_supported_market
+    from app.services.h2h import (
+        blend_probabilities,
+        h2h_count_market,
+        h2h_supported_market,
+    )
 
     if not h2h_supported_market(market) and not h2h_count_market(market):
         return dict(probs), {"applied": False, "skipped": "market_without_h2h"}

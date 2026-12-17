@@ -1,10 +1,10 @@
 """Extra-market projections use the same forecast and eligibility policy as campaigns."""
 
 from app.models import MarketSelection, Match
+from app.services.evidence import now_utc
+from app.services.market_specs import parse_market
 from app.services.poisson import latest_forecast
 from app.services.quotes import latest_batches, screen_selection
-from app.services.market_specs import parse_market
-from app.services.evidence import now_utc
 
 
 def model_status_factor(forecast) -> dict:

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+
 from app.modeling.core import (
     baseline,
     expected_counts,
@@ -617,8 +618,10 @@ def test_multiple_live_campaigns(db):
 
 def test_new_campaign_starts_at_day_one_for_higher_target(db):
     """A 3.00 campaign must not inherit day 2 when today cannot hit 3.00."""
-    from datetime import datetime, timezone as tz
-    from app.services.campaigns import serialize_campaign, today_key, _shift_day
+    from datetime import datetime
+    from datetime import timezone as tz
+
+    from app.services.campaigns import _shift_day, serialize_campaign, today_key
 
     at = now_utc()
     today = today_key("UTC")
@@ -776,8 +779,8 @@ def test_metrics_no_fabricated_returns():
 
 
 def test_unvalidated_baseline_cannot_publish_extra_markets(db):
-    from app.services.markets import refresh_extra_markets
     from app.models import MarketSelection
+    from app.services.markets import refresh_extra_markets
 
     history(db)
     refresh_predictions(db, False)
@@ -797,7 +800,7 @@ def test_candidate_requires_real_historical_availability(db):
 
 
 def test_train_without_odds_never_claims_market_validation(db):
-    from app.modeling.training import train_candidate, promote
+    from app.modeling.training import promote, train_candidate
 
     history(db, 240)
     artifact = train_candidate(db, "league")
@@ -862,8 +865,8 @@ def test_settlement_correction_keeps_old_evidence(db):
 
 
 def test_stats_provenance_preserves_missing_values_and_history(db):
+    from app.models import MatchStat, StatObservation
     from app.services.statistics_feed import store_statistics
-    from app.models import StatObservation, MatchStat
 
     match = fixture(db)
     mapping = db.query(ProviderFixture).filter_by(match_id=match.id).one()
@@ -896,9 +899,10 @@ def test_new_stale_provider_batch_cannot_revive_an_old_quote(db, monkeypatch):
 
 def test_statistics_sync_end_to_end_with_verified_fixture(db, monkeypatch):
     import httpx
+
     from app.config import settings
+    from app.models import IngestionAttempt, StatObservation
     from app.services import apifootball, statistics_feed
-    from app.models import StatObservation, IngestionAttempt
 
     match = fixture(db, offset=-4)
     match.status = "finished"

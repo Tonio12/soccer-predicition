@@ -13,7 +13,13 @@ from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import FeatureObservation, FixtureLineup, Match, PlayerInjury, ProviderFixture
+from app.models import (
+    FeatureObservation,
+    FixtureLineup,
+    Match,
+    PlayerInjury,
+    ProviderFixture,
+)
 from app.services.apifootball import _headers, api_football_available
 from app.services.evidence import now_utc, utc
 from app.services.http_cache import cached_client

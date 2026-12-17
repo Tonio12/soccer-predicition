@@ -1,8 +1,8 @@
 """Canonical regulation-time markets. Unsupported settlement types fail closed."""
 
-from dataclasses import dataclass
 import math
 import re
+from dataclasses import dataclass
 
 COUNT_FAMILIES = (
     "goals",

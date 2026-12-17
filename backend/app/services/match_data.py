@@ -11,7 +11,7 @@ from threading import Lock
 import httpx
 
 from app.config import settings
-from app.models import IngestionAttempt, LIVE_PROVIDERS, Match
+from app.models import LIVE_PROVIDERS, IngestionAttempt, Match
 from app.services.evidence import now_utc, utc
 
 logger = logging.getLogger(__name__)

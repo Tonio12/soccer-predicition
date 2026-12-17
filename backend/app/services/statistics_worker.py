@@ -12,7 +12,6 @@ from app.services.evidence import now_utc, utc
 from app.services.match_data import upcoming_team_history_ids
 from app.services.statistics_feed import SCHEMA_VERSION, ingest_statistics
 
-
 # Top-flight domestic leagues only: no second tiers, cups or international sides.
 TOP_FLIGHT = (
     "epl", "laliga", "seriea", "bundesliga", "ligue1",

@@ -112,8 +112,8 @@ def _hydrate_rate_limit(db: Session) -> None:
     if not api_football_available():
         return
     if recent_attempt(db, _RATE_LIMIT_KEY, _RATE_LIMIT_BACKOFF / 3600):
-        from app.services.evidence import now_utc, utc
         from app.models import IngestionAttempt
+        from app.services.evidence import now_utc, utc
 
         row = db.get(IngestionAttempt, _RATE_LIMIT_KEY)
         if not row:

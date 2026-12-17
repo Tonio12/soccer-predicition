@@ -5,16 +5,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+import app.models
 from app.config import settings
 from app.db import SessionLocal, engine
 from app.models import Match, Prediction
 from app.routers import admin, matches, platform
 from app.schemas import HealthOut
 from app.services import warmup
-from app.services.seed import seed_if_empty
-
-import app.models  # noqa: F401  ensure metadata is loaded
 from app.services.odds_refresher import odds_health
+from app.services.seed import seed_if_empty
 from app.services.stats_scheduler import stats_health
 
 

@@ -1,38 +1,32 @@
-from datetime import datetime, timedelta, timezone
 import math
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session, aliased, joinedload, selectinload
 
+from app.config import settings
+from app.modeling.team_context import public_snapshot
+from app.modeling.training import DEFAULT_MARKETS
 from app.models import (
+    LIVE_PROVIDERS,
     BoycottLog,
     Forecast,
-    LIVE_PROVIDERS,
+    MarketSelection,
     Match,
     MatchStat,
-    MarketSelection,
     StatObservation,
 )
-from app.modeling.training import DEFAULT_MARKETS
-from app.modeling.team_context import public_snapshot
-from app.services.quotes import latest_batches, screen_selection
-from app.services.poisson import latest_forecast
-from app.services.market_specs import is_pro_market, is_team_corners_win, market_label, parse_market
-from app.services.favorite_win import consistent_favorite_side
-from app.services.selection_preference import preference_sort_key
-from app.services.evidence import now_utc
-from app.config import settings
 from app.schemas import (
     BookmakerOddsOut,
     CandidateOut,
     CompetitionRef,
     EvidenceCoverageOut,
+    EvidenceLayersOut,
     EvidenceSideOut,
     FormItemOut,
     HeadlinePickOut,
     HeadToHeadMeetingOut,
     HeadToHeadOut,
-    EvidenceLayersOut,
     MarketOut,
     MatchBundleOut,
     MatchOut,
@@ -45,6 +39,17 @@ from app.schemas import (
     StatRowOut,
     TeamRef,
 )
+from app.services.evidence import now_utc
+from app.services.favorite_win import consistent_favorite_side
+from app.services.market_specs import (
+    is_pro_market,
+    is_team_corners_win,
+    market_label,
+    parse_market,
+)
+from app.services.poisson import latest_forecast
+from app.services.quotes import latest_batches, screen_selection
+from app.services.selection_preference import preference_sort_key
 
 PROJECTION_FAMILIES = (
     ("goals", "Goals"),

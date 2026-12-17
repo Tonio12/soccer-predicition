@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from test_model_engine import history
 
 from app.config import settings
 from app.modeling.core import baseline
@@ -12,8 +13,6 @@ from app.services.corners_form import (
 )
 from app.services.evidence import now_utc
 from app.services.poisson import make_forecast
-from test_model_engine import history
-
 
 AT = datetime(2026, 9, 18, tzinfo=timezone.utc)
 

@@ -2,6 +2,9 @@
 
 from types import SimpleNamespace
 
+from test_board import _market_forecast, cand
+from test_model_engine import fixture, prices
+
 from app.models import Match
 from app.schemas import CampaignLegOut, CandidateOut, HeadlinePickOut, PredictionOut
 from app.services import board
@@ -9,8 +12,6 @@ from app.services.catalog import _selection_candidates
 from app.services.evidence import now_utc
 from app.services.markets import model_status_factor
 from app.services.quotes import latest_batches
-from test_board import _market_forecast, cand
-from test_model_engine import fixture, prices
 
 
 def _forecast(basis=None, validated=False):

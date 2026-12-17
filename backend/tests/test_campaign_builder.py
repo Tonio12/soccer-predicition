@@ -4,12 +4,12 @@ import math
 
 import pytest
 from pydantic import ValidationError
-
-from app.models import Campaign, Competition, Match
-from app.schemas import CampaignCreateIn
-from app.services.campaigns import BuildRules, create_campaign, preview_campaign
 from test_campaign_rules import _unvalidated
 from test_model_engine import fixture, forecast, prices
+
+from app.models import Campaign, Competition
+from app.schemas import CampaignCreateIn
+from app.services.campaigns import BuildRules, create_campaign, preview_campaign
 
 
 def two_matches(db):

@@ -4,12 +4,12 @@ from datetime import timedelta
 
 import httpx
 import pytest
+from test_model_engine import fixture, prices
 
 from app.models import ApiCallLog, OddsRefreshRun, OddsSnapshot
 from app.services import odds_refresher as orf
 from app.services.evidence import now_utc
 from app.services.http_cache import cached_client
-from test_model_engine import fixture, prices
 
 
 def test_tiers_follow_kickoff_proximity():

@@ -1,11 +1,12 @@
 from datetime import timedelta
 
+from test_model_engine import history
+
 from app.config import settings
 from app.modeling.data import match_sample
 from app.models import Match, StatObservation
 from app.services.evidence import now_utc
 from app.services.poisson import make_forecast
-from test_model_engine import history
 
 
 def _stat(db, match_id, team_id, at, **values):

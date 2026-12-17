@@ -1,10 +1,11 @@
 """Compatibility helpers; screening never deletes a forecast."""
 
 from statistics import pstdev
+
 from app.models import BoycottLog, Match
 from app.services.evidence import now_utc
-from app.services.quotes import latest_batches, screen_selection
 from app.services.poisson import latest_forecast
+from app.services.quotes import latest_batches, screen_selection
 
 
 def implied(odds):

@@ -1,8 +1,9 @@
 """Additive, idempotent schema setup. No rewriting of historical predictions or prices."""
 
 from sqlalchemy import text
-from app.db import Base
+
 import app.models  # noqa: F401 - register all tables
+from app.db import Base
 
 LEDGERS = (
     "stat_payloads",

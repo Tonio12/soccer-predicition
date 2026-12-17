@@ -335,7 +335,7 @@ def make_forecast(db, match, market, at, batches=None):
     )
     try:
         if rich:
-            from app.modeling.rich_counts import predict, distribution
+            from app.modeling.rich_counts import distribution, predict
 
             lh, la = predict(artifact.parameters, features)
             raw = market_probabilities(
@@ -480,7 +480,11 @@ def _screen_evidence(inputs, market, family, lh, la, db, match, at, demo):
         adjust_count_means,
         mismatch_signal,
     )
-    from app.services.goals_ou_form import form_components, is_goals_total, season_goal_rates
+    from app.services.goals_ou_form import (
+        form_components,
+        is_goals_total,
+        season_goal_rates,
+    )
 
     out = {}
     if family in MISMATCH_FAMILIES:

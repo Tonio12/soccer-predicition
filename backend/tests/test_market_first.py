@@ -1,14 +1,13 @@
 """Market-first forecasts: the bookmaker consensus is the headline, the model a bounded adjustment."""
 
-from datetime import timedelta
 
 import pytest
+from test_model_engine import history, prices
 
-from app.models import Match, OddsSnapshot, QuoteEvidence, ResultObservation
 from app.modeling.pipeline import MarketPolicy
+from app.models import Match, OddsSnapshot, QuoteEvidence, ResultObservation
 from app.services.evidence import now_utc
 from app.services.poisson import blend_with_market, forecast_basis, make_forecast
-from test_model_engine import fixture, history, prices
 
 MODEL = {"home": 0.50, "draw": 0.30, "away": 0.20}
 MARKET = {"home": 0.70, "draw": 0.20, "away": 0.10}
