@@ -9,7 +9,7 @@ One cycle runs at a time so two threads never ingest the same fixture twice.
 from __future__ import annotations
 
 import threading
-from typing import Callable
+from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 

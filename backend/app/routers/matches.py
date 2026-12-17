@@ -1,20 +1,13 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.config import settings
 from app.db import SessionLocal, get_db
 from app.models import Match
-from app.schemas import CatalogOut, MatchBundleOut
-from app.config import settings
+from app.schemas import MatchBundleOut
 from app.services import catalog_cache, warmup
-from app.services.campaigns import (
-    current_stake,
-    get_active_campaign,
-    list_campaigns,
-    serialize_campaign,
-)
-from app.services.catalog import assemble_bundle, list_bundles
+from app.services.catalog import assemble_bundle
 from app.services.poisson import refresh_upcoming_predictions
-from app.services.weekend_board import weekend_board
 
 router = APIRouter(prefix="/v1", tags=["matches"])
 
@@ -85,11 +78,11 @@ def get_match(match_id: str, db: Session = Depends(get_db)):
 
 @router.get("/matches/{match_id}/analysis")
 def match_analysis(match_id: str, db: Session = Depends(get_db)):
-    from app.services.poisson import rich_context, latest_forecast
-    from app.services.quotes import latest_batches, screen_selection
     from app.services.campaigns import MIN_P
     from app.services.evidence import now_utc
     from app.services.market_specs import market_label
+    from app.services.poisson import latest_forecast, rich_context
+    from app.services.quotes import latest_batches, screen_selection
 
     match = db.get(Match, match_id)
     if not match:

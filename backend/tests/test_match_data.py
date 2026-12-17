@@ -1,7 +1,8 @@
-import pytest
 from datetime import timedelta
 
 import httpx
+import pytest
+
 from app.config import settings
 from app.models import Competition, Match, ResultObservation, StatObservation, Team
 from app.services import match_data, poisson, statistics_feed

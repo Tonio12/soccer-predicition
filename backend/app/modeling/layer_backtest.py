@@ -81,8 +81,16 @@ class Replay:
     """In-memory copy of the evidence, answering `as of` questions without leakage."""
 
     def __init__(self, db):
-        from app.models import LIVE_PROVIDERS, Match, ModelArtifact, OddsSnapshot, ResultObservation, StatObservation
         from sqlalchemy import func
+
+        from app.models import (
+            LIVE_PROVIDERS,
+            Match,
+            ModelArtifact,
+            OddsSnapshot,
+            ResultObservation,
+            StatObservation,
+        )
 
         self.db = db
         first = dict(

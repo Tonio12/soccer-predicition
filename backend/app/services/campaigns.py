@@ -1,21 +1,22 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
 import time
-from math import isfinite, log, prod
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+from math import isfinite, log, prod
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session, joinedload
 
+from app.config import settings
 from app.models import (
+    LIVE_PROVIDERS,
     Campaign,
     CampaignLeg,
     CampaignLegEvidence,
     CampaignTemplate,
     Forecast,
-    LIVE_PROVIDERS,
     Match,
 )
 from app.schemas import (
@@ -25,14 +26,13 @@ from app.schemas import (
     StakeDoubleLegOut,
     StakeDoubleOut,
 )
-from app.services.sportybet import booking_out
+from app.services.evidence import now_utc
+from app.services.market_specs import market_label
 from app.services.poisson import latest_forecast
 from app.services.quotes import latest_batches, screen_selection
-from app.services.market_specs import market_label
 from app.services.selection_preference import preference_tier
 from app.services.settlement import settle_campaigns
-from app.services.evidence import now_utc
-from app.config import settings
+from app.services.sportybet import booking_out
 
 TEMPLATE_ID = "rollover-2-7"
 MAX_LIVE_CAMPAIGNS = 10
@@ -110,7 +110,7 @@ class BuildRules:
         }
 
     @staticmethod
-    def from_json(value) -> "BuildRules":
+    def from_json(value) -> BuildRules:
         value = value or {}
         return BuildRules(
             markets=tuple(value.get("markets") or ()),
@@ -629,7 +629,7 @@ def first_fillable_day(
 ) -> str:
     """Anchor day 1 on the first unlocked date that can actually publish a slip."""
     start = first_open_day(db, time_zone)
-    for offset in range(0, 3):
+    for offset in range(3):
         day = _shift_day(start, offset)
         if not _day_unlocked(db, time_zone, day):
             break
@@ -861,9 +861,7 @@ def advance_campaign(db: Session, campaign: Campaign, time_zone: str) -> Campaig
     end = _shift_day(start, length - 1)
     if today_key(zone) >= end and not _scheduled_on_date(db, zone, end):
         legs = db.query(CampaignLeg).filter_by(campaign_id=campaign.id).all()
-        if legs and all(l.status in ("won", "void") for l in legs):
-            campaign.status = "complete"
-        elif not legs:
+        if legs and all(l.status in ("won", "void") for l in legs) or not legs:
             campaign.status = "complete"
     db.commit()
     return _load_campaign(db, campaign.id)
@@ -954,7 +952,7 @@ def preview_campaign(
     target = round(max(MIN_TARGET, min(target_odds, MAX_TARGET)), 2)
     length = max(1, min(int(days), MAX_DAYS))
     start = first_open_day(db, time_zone)
-    for offset in range(0, 3):
+    for offset in range(3):
         day = _shift_day(start, offset)
         if not _day_unlocked(db, time_zone, day):
             break

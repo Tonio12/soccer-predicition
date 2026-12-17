@@ -16,8 +16,6 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
-from app.config import settings
-
 logger = logging.getLogger("catalog_cache")
 
 MAX_KEYS = 8
@@ -116,7 +114,7 @@ def rebuild_async(session_factory, key: tuple) -> None:
         db = session_factory()
         try:
             build_now(db, key)
-        except Exception:  # noqa: BLE001 - keep serving the previous snapshot
+        except Exception:
             logger.exception("catalog rebuild failed")
         finally:
             db.close()
@@ -136,7 +134,7 @@ def rebuild_known(session_factory) -> int:
         try:
             build_now(db, key)
             done += 1
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception("catalog rebuild failed")
         finally:
             db.close()

@@ -3,6 +3,8 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from test_model_engine import fixture, history
+
 from app.modeling.core import market_probabilities
 from app.modeling.rich_counts import distribution, fit, predict
 from app.modeling.team_context import snapshot
@@ -13,7 +15,6 @@ from app.services.statistics_feed import (
     parse_statistics,
     store_statistics,
 )
-from test_model_engine import fixture, history
 
 
 def test_extended_statistics_preserve_null_zero_and_percentages():
@@ -182,9 +183,10 @@ def test_baseline_forecast_records_fixture_sample_coverage(db):
 
 
 def test_bundle_exposes_coverage_and_candidate_alternatives(db):
+    from test_model_engine import prices
+
     from app.models import Forecast, Match
     from app.services.catalog import assemble_bundle
-    from test_model_engine import prices
 
     history(db, n=20)
     match = db.get(Match, "future")
@@ -278,9 +280,10 @@ def test_bundle_exposes_coverage_and_candidate_alternatives(db):
 def test_sample_projections_use_team_averages_not_matchup_baseline(db):
     from datetime import timedelta
 
+    from test_model_engine import fixture
+
     from app.models import Match, ResultObservation, StatObservation
     from app.services.catalog import _sample_projections
-    from test_model_engine import fixture
 
     match = fixture(db, id="future")
     at = now_utc()
@@ -352,9 +355,10 @@ def test_sample_projections_use_team_averages_not_matchup_baseline(db):
 
 
 def test_match_sample_ignores_unrelated_league_history(db):
+    from test_model_engine import fixture
+
     from app.modeling.data import match_sample
     from app.models import Competition, Match, ResultObservation, Team
-    from test_model_engine import fixture
 
     match = fixture(db)
     at = now_utc()
@@ -396,9 +400,10 @@ def test_match_sample_ignores_unrelated_league_history(db):
 
 
 def test_headline_pick_is_highest_priced_canonical_market(db):
+    from test_model_engine import history, prices
+
     from app.models import Forecast, Match
     from app.services.catalog import assemble_bundle
-    from test_model_engine import history, prices
 
     history(db, n=20)
     match = db.get(Match, "future")

@@ -3,9 +3,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pytest
-from app.db import Base
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
+
+from app.db import Base
 
 
 @pytest.fixture

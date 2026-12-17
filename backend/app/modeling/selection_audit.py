@@ -21,12 +21,11 @@ from app.services.campaigns import (
     _aware,
     _choose_slip,
     _joint_p,
-    _match_ranked_picks,
-    _scheduled_on_date,
     _lower_joint,
+    _match_ranked_picks,
     _product,
+    _scheduled_on_date,
     list_active_campaigns,
-    local_day_key,
     today_key,
 )
 from app.services.evidence import now_utc

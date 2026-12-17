@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from app.config import settings
-from app.models import Competition, LIVE_PROVIDERS, Match, ProviderFixture, Team
+from app.models import LIVE_PROVIDERS, Competition, Match, ProviderFixture, Team
 from app.services.apifootball import ingest_api_football_fixtures, names_match
 from app.services.evidence import now_utc
 
@@ -198,8 +198,8 @@ def test_rate_limit_stops_further_fixture_calls(db, monkeypatch):
 
 def test_pending_campaign_fixtures_ingest_finished_score(db, monkeypatch):
     from app.models import Campaign, CampaignLeg, CampaignTemplate
-    from app.services.apifootball import ingest_pending_campaign_fixtures
     from app.services import apifootball
+    from app.services.apifootball import ingest_pending_campaign_fixtures
 
     apifootball._rate_limited_until = 0.0
     at = now_utc()
@@ -340,8 +340,8 @@ def test_football_data_score_copies_onto_api_football_twin(db):
 
 def test_pending_campaign_fixtures_skip_finished_rows(db, monkeypatch):
     from app.models import Campaign, CampaignLeg, CampaignTemplate
-    from app.services.apifootball import ingest_pending_campaign_fixtures
     from app.services import apifootball
+    from app.services.apifootball import ingest_pending_campaign_fixtures
 
     apifootball._rate_limited_until = 0.0
     at = now_utc()

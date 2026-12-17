@@ -7,8 +7,8 @@ from app.models import (
     Match,
     ResultObservation,
     Settlement,
-    StatObservation,
     StatisticsJob,
+    StatObservation,
 )
 from app.services.evidence import now_utc, observe_result
 from app.services.market_specs import parse_market

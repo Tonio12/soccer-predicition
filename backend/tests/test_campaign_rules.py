@@ -1,6 +1,7 @@
 """Campaign legs: validated forecasts, value at the lower bound, fresh prices."""
 
 import pytest
+from test_model_engine import fixture, forecast, prices
 
 from app.config import settings
 from app.models import Forecast
@@ -14,7 +15,6 @@ from app.services.campaigns import (
 )
 from app.services.evidence import now_utc
 from app.services.quotes import screen_selection
-from test_model_engine import fixture, forecast, prices
 
 
 def _unvalidated(db, match):
@@ -127,8 +127,8 @@ def test_joint_probability_never_inflates_and_falls_back_to_judgement(monkeypatc
 def test_campaign_record_bins_legs_and_prices_tickets(db):
     from datetime import timedelta
 
-    from app.models import CampaignLeg, CampaignLegEvidence, Campaign, Settlement
     from app.modeling.reporting import campaign_record
+    from app.models import Campaign, CampaignLeg, CampaignLegEvidence, Settlement
 
     match = fixture(db, "record")
     batches = prices(db, match)

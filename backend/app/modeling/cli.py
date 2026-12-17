@@ -106,8 +106,8 @@ def main():
             db.commit()
             result = {"observed_existing_results": count}
         elif args.command == "sync-statistics":
-            from app.services.statistics_feed import ingest_statistics
             from app.services.match_data import upcoming_team_history_ids
+            from app.services.statistics_feed import ingest_statistics
 
             if args.all:
                 result = ingest_statistics(db, args.limit, force=args.force)

@@ -11,9 +11,9 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import HeadToHeadSnapshot, IngestionAttempt, Match, ProviderFixture
-from app.services.http_cache import cached_client
 from app.services.apifootball import _headers
 from app.services.evidence import now_utc, utc
+from app.services.http_cache import cached_client
 from app.services.market_specs import parse_market
 
 logger = logging.getLogger(__name__)

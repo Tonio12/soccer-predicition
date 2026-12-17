@@ -1,5 +1,7 @@
 from datetime import timedelta
 
+from test_model_engine import fixture
+
 from app.models import Forecast, Match
 from app.services.apifootball import _store_book_odds
 from app.services.catalog import assemble_bundle
@@ -9,7 +11,6 @@ from app.services.favorite_win import (
     consistent_favorite_side,
     wins_consistently,
 )
-from test_model_engine import fixture
 
 
 def test_clear_favorite_is_the_win_not_a_draw_or_coin_flip():

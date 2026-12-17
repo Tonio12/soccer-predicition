@@ -22,7 +22,6 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import (
-    ApiCallLog,
     IngestionAttempt,
     Match,
     StatisticsJob,
@@ -167,11 +166,11 @@ def safe_pass(session_factory) -> dict:
         if result.get("written"):
             try:
                 _state["lastTraining"] = maybe_retrain(db)
-            except Exception:  # noqa: BLE001 - training trouble must not stop collection
+            except Exception:
                 db.rollback()
                 logger.exception("stats retraining failed")
         return result
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         db.rollback()
         _state["lastError"] = f"{type(exc).__name__}: {exc}"[:300]
         logger.exception("stats pass crashed")

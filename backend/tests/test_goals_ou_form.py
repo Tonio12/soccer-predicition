@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
+from test_model_engine import fixture
+
 from app.models import Match, ResultObservation
 from app.services.evidence import now_utc
 from app.services.evidence_layers import apply_evidence_layers
@@ -11,7 +13,6 @@ from app.services.goals_ou_form import (
     smoothed_over_rate,
     team_goal_form,
 )
-from test_model_engine import fixture
 
 
 def _kickoff(days_ago: int) -> datetime:

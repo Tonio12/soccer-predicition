@@ -1,11 +1,12 @@
 from datetime import datetime, timedelta, timezone
 
+from test_favorite_win import _win_strip
+from test_model_engine import fixture
+
 from app.services.club_rating import fit_club_ratings
 from app.services.count_mismatch import mismatch_signal
 from app.services.evidence import now_utc
 from app.services.favorite_win import consistent_favorite_side
-from test_favorite_win import _win_strip
-from test_model_engine import fixture
 
 AT = datetime(2026, 9, 18, tzinfo=timezone.utc)
 

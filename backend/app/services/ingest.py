@@ -1,5 +1,5 @@
-from datetime import datetime, timedelta, timezone
 import time
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from sqlalchemy.exc import IntegrityError
@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.config import settings
 from app.models import Competition, Match, Team
-from app.services.poisson import refresh_predictions
 from app.services.evidence import observe_result
+from app.services.poisson import refresh_predictions
 
 STATUS_MAP = {
     "SCHEDULED": "scheduled",

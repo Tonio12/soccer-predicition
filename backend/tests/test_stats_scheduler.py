@@ -1,13 +1,12 @@
 """Managed statistics backfill: budget reserve, no duplicate buying, progress and retraining."""
 
-from datetime import timedelta
 
 import pytest
+from test_stats_backfill import add_match
 
-from app.models import ApiCallLog, IngestionAttempt, StatisticsJob, StatObservation
+from app.models import ApiCallLog, StatisticsJob, StatObservation
 from app.services import stats_scheduler as ss
 from app.services.evidence import now_utc
-from test_stats_backfill import add_match
 
 
 def log_calls(db, n):

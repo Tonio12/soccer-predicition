@@ -97,8 +97,9 @@ def test_not_found_is_cached_briefly(db):
 def test_layer_backtest_runs_without_any_network(db, monkeypatch, tmp_path):
     import socket
 
-    from app.modeling import layer_backtest as lb
     from test_layer_backtest import league
+
+    from app.modeling import layer_backtest as lb
 
     def blocked(*args, **kwargs):
         raise AssertionError("network used during backtest")

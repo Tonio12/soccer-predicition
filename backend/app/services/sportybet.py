@@ -7,12 +7,12 @@ unavailable. Prices on SportyBet can differ from the campaign book.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from hashlib import sha256
 import json
 import logging
 import re
 import threading
+from datetime import datetime, timezone
+from hashlib import sha256
 
 import httpx
 from sqlalchemy.orm import Session, joinedload
@@ -759,7 +759,7 @@ def _outcomes(item: dict) -> list[dict]:
 
 
 def _line_from_text(text: str) -> float | None:
-    match = re.search(r"total=(\d+(?:\.\d+)?)", text, re.I)
+    match = re.search(r"total=(\d+(?:\.\d+)?)", text, re.IGNORECASE)
     if not match:
         match = re.search(r"(\d+\.5)", text)
     if not match:

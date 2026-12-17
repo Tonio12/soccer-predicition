@@ -12,8 +12,8 @@ stops for the day once the shared daily request budget is used.
 from __future__ import annotations
 
 import logging
-import time
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func
@@ -27,6 +27,7 @@ from app.models import (
     OddsSnapshot,
     ProviderFixture,
 )
+from app.services import provider_budget
 from app.services.apifootball import (
     PREFERRED_BOOKS,
     _headers,
@@ -35,7 +36,6 @@ from app.services.apifootball import (
     _store_book_odds,
     api_football_available,
 )
-from app.services import provider_budget
 from app.services.evidence import now_utc, utc
 from app.services.http_cache import cached_client
 
@@ -286,7 +286,7 @@ def _refresh_read_models(session_factory, db: Session) -> None:
         if catalog_cache.get((None, None, "UTC")) is None:
             catalog_cache.build_now(db, (None, None, "UTC"))  # first cycle after start-up
         catalog_cache.rebuild_known(session_factory)
-    except Exception:  # noqa: BLE001 - a stale snapshot is better than a dead loop
+    except Exception:
         logger.exception("could not refresh read models")
 
 
@@ -307,7 +307,7 @@ def safe_cycle(session_factory) -> str | None:
             run.fixtures_due, run.fixtures_refreshed, run.calls, run.stopped, run.error,
         )
         return run.error if run.stopped is None else run.stopped
-    except Exception as exc:  # noqa: BLE001 - the loop must survive anything
+    except Exception as exc:
         logger.exception("odds cycle crashed")
         try:
             db.rollback()
@@ -318,7 +318,7 @@ def safe_cycle(session_factory) -> str | None:
                 )
             )
             db.commit()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception("could not record the failed odds cycle")
         return f"{type(exc).__name__}: {exc}"
     finally:
