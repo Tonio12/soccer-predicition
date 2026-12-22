@@ -812,6 +812,12 @@ def test_train_without_odds_never_claims_market_validation(db):
         promote(db, artifact.id)
 
 
+def test_promoted_candidate_is_fitted_on_every_known_match(db):
+    from app.modeling.training import train_candidate
+
+    history(db, 240)
+    artifact = train_candidate(db, "league")
+    assert artifact.parameters["training_matches"] == 240 
 def test_walk_forward_requires_prior_observations(db):
     from app.modeling.walk_forward import walk_forward
 

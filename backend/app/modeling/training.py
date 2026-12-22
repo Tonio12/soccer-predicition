@@ -173,8 +173,20 @@ def train_candidate(db, competition, family="goals", as_of=None):
     markets = DEFAULT_MARKETS[family]
     target = markets[0]
 
-    def forecast_rows(parameters, block, market, training):
+    refits ={}
+    def refit(recipe, history, cutoff):
+        if cutoff not in refits:
+            refits[cutoff] = fit_model(
+                history,
+                cutoff,
+                recipe["kind"],
+                recipe["half_life"],
+                features=tuple(recipe["coefficients"]),
+            )
+        return refits[cutoff]
+    def forecast_rows(parameters, block, market, training, refit_day=None):
         output = []
+        fitted_at = None
         for row in block:
             cutoff = row["kickoff"] - timedelta(minutes=1)
             available = [
@@ -184,6 +196,10 @@ def train_candidate(db, competition, family="goals", as_of=None):
             ]
             if not available:
                 continue
+            stale = fitted_at is None or (cutoff - fitted_at).days >= refit_day
+            if stale and refit_day:
+                parameters = refit(parameters, available, cutoff)
+                fitted_at = cutoff
             try:
                 lh, la = expected_counts(
                     parameters, row["home"], row["away"], row["features"]
@@ -230,10 +246,10 @@ def train_candidate(db, competition, family="goals", as_of=None):
     reports = {}
     validated = []
     for market in markets:
-        calibration_records = forecast_rows(parameters, calibrate, market, train)
+        calibration_records = forecast_rows(parameters, calibrate, market, rows, 28)
         config = fit_calibration(calibration_records)
         # Bin bounds use untouched test evidence; not the calibration-fit rows.
-        records = forecast_rows(parameters, test, market, train)
+        records = forecast_rows(parameters, test, market, rows, 28)
         for r in records:
             r["p"] = apply_calibration(r["raw"], r["market"], config)
         report = probability_metrics(records)
@@ -278,6 +294,9 @@ def train_candidate(db, competition, family="goals", as_of=None):
         ):
             validated.append(market)
         reports[market] = report
+    calibrations = parameters["calibrations"]
+    parameters = refit(parameters, rows, at)
+    parameters["calibrations"] = calibrations
     fingerprint = hashlib.sha256(
         repr([(r["id"], r["observation_ids"]) for r in rows]).encode()
     ).hexdigest()
@@ -296,7 +315,7 @@ def train_candidate(db, competition, family="goals", as_of=None):
             "training_observation_ids": [
                 i for r in train for i in r["observation_ids"]
             ],
-            "fit_cutoff": fit_at.isoformat(),
+            "fit_cutoff": at.isoformat(),
             "split_dates": [str(d) for d in boundaries],
             "candidate_count": len(candidates),
             "test_used_for_selection": False,
