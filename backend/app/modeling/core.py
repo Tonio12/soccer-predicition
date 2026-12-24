@@ -89,8 +89,7 @@ def fit_model(
                     np.full(len(rows), 1 - rho),
                 )
             )
-            if cells.min() <= 0:
-                return 1e9 + abs(cells.min()) * 1e9
+            cells = np.maximum(cells, 1e-10)
             tau = np.ones(len(rows))
             for home, away, col in ((0, 0, 0), (0, 1, 1), (1, 0, 2), (1, 1, 3)):
                 mask = (y[:, 0] == home) & (y[:, 1] == away)

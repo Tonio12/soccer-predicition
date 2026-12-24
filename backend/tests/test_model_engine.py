@@ -380,6 +380,34 @@ def test_fitter_and_time_filter():
     fit2 = fit_model(rows, at, "dixon_coles")
     assert fit2["intercept"] == pytest.approx(fit["intercept"])
 
+def test_dixon_coles_loss_never_jumps_to_a_wall(monkeypatch):
+    from app.modeling import core
+
+    rng = np.random.default_rng(10)
+    at = now_utc()
+    rows = [
+            dict(
+                home="a" if i % 2 else "b",
+                away="b" if i % 2 else "a",
+                home_value=int(rng.poisson(1.5)),
+                away_value=int(rng.poisson(1.1)),
+                kickoff=at - timedelta(days=i + 2),
+                available_at=at - timedelta(days=i + 1),
+            )
+            for i in range(100)
+        ]
+    losses = []
+    search = core.minimize
+
+    def watched(loss, start, **settings):
+        def recorded(theta):
+            losses.append(loss(theta))
+            return losses[-1]
+        return search(recorded, start, **settings)
+    monkeypatch.setattr(core, "minimize", watched)
+    fit_model(rows, at, "dixon_coles")
+    assert max(losses) < 1e6
+
 
 def test_intraday_cutoff_and_result_revisions(db):
     match = fixture(db, offset=-3)
